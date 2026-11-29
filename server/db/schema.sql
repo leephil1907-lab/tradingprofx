@@ -165,3 +165,51 @@ CREATE TABLE IF NOT EXISTS email_outbox (
  sent_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS email_outbox_created_idx ON email_outbox(created_at DESC);
+
+
+-- Prop trading: plans are configurable, each evaluation stores an immutable rules snapshot.
+CREATE TABLE IF NOT EXISTS prop_plans (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ slug TEXT NOT NULL UNIQUE,
+ name TEXT NOT NULL,
+ account_size NUMERIC(18,2) NOT NULL CHECK(account_size > 0),
+ fee_amount NUMERIC(12,2) NOT NULL CHECK(fee_amount >= 0),
+ profit_target_pct NUMERIC(8,4) NOT NULL DEFAULT 8,
+ daily_loss_pct NUMERIC(8,4) NOT NULL DEFAULT 5,
+ max_loss_pct NUMERIC(8,4) NOT NULL DEFAULT 10,
+ min_trading_days INTEGER NOT NULL DEFAULT 5,
+ max_duration_days INTEGER NOT NULL DEFAULT 30,
+ reward_split_pct NUMERIC(5,2) NOT NULL DEFAULT 80,
+ enabled BOOLEAN NOT NULL DEFAULT true,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO prop_plans(slug,name,account_size,fee_amount,profit_target_pct,daily_loss_pct,max_loss_pct,min_trading_days,max_duration_days,reward_split_pct)
+VALUES
+ ('starter-10k','Starter',10000,79,8,5,10,5,30,80),
+ ('growth-25k','Growth',25000,149,8,5,10,5,30,80),
+ ('pro-50k','Pro',50000,249,8,5,10,5,30,85),
+ ('elite-100k','Elite',100000,399,8,5,10,5,30,90)
+ON CONFLICT(slug) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS prop_evaluations (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id UUID NOT NULL REFERENCES users(id),
+ plan_id UUID NOT NULL REFERENCES prop_plans(id),
+ account_id UUID UNIQUE REFERENCES trading_accounts(id),
+ status TEXT NOT NULL DEFAULT 'awaiting_payment'
+   CHECK(status IN ('awaiting_payment','active','passed','failed','funded','cancelled')),
+ phase TEXT NOT NULL DEFAULT 'evaluation' CHECK(phase IN ('evaluation','verification','funded')),
+ initial_balance NUMERIC(18,2) NOT NULL,
+ rules_snapshot JSONB NOT NULL,
+ payment_reference TEXT UNIQUE,
+ payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid','pending','paid','refunded')),
+ start_at TIMESTAMPTZ,
+ end_at TIMESTAMPTZ,
+ passed_at TIMESTAMPTZ,
+ failed_at TIMESTAMPTZ,
+ failure_reason TEXT,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS prop_evaluations_user_idx ON prop_evaluations(user_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS prop_evaluations_status_idx ON prop_evaluations(status,created_at DESC);
