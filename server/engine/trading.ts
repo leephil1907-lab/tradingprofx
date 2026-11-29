@@ -15,7 +15,7 @@ export async function placeDemoOrder(input:PlaceOrder){
   const prior=await c.query("SELECT response FROM idempotency_keys WHERE account_id=$1 AND key=$2",[input.accountId,input.idempotencyKey]);if(prior.rowCount)return prior.rows[0].response;
   const ar=await c.query("SELECT * FROM trading_accounts WHERE id=$1 AND user_id=$2 AND account_type='demo' AND status='active' FOR UPDATE",[input.accountId,input.userId]);if(!ar.rowCount)throw new Error("Active demo account not found");
   const ir=await c.query("SELECT * FROM instruments WHERE symbol=$1 AND enabled=true",[input.symbol]);if(!ir.rowCount)throw new Error("Instrument unavailable");
-  const q=await c.query("SELECT * FROM market_quotes WHERE instrument=$1 AND received_at>now()-interval '60 seconds'",[input.symbol]);if(!q.rowCount)throw new Error("Fresh market quote unavailable; trading is disabled for this instrument");
+  const q=await c.query("SELECT * FROM market_quotes WHERE instrument=$1 AND received_at>now()-interval '60 seconds'",[input.symbol]);if(!q.rowCount)throw new Error("Fresh market quote unavailable; trading is disabled for this instrument");\n  if(!q.rows[0].execution_ready||!q.rows[0].bid||!q.rows[0].ask)throw new Error("Provider has not supplied executable bid/ask prices; paper execution is disabled for this instrument");
   const qty=D(input.quantity);if(!qty.isFinite()||qty.lte(0)||qty.gt(100))throw new Error("Quantity must be greater than zero and no more than 100 lots");
   const quote=q.rows[0],fill=D(input.side==="buy"?quote.ask:quote.bid),notional=fill.mul(qty).mul(ir.rows[0].contract_size);
   const sl=input.stopLoss?D(input.stopLoss):null,tp=input.takeProfit?D(input.takeProfit):null;
@@ -39,7 +39,7 @@ export async function placeDemoOrder(input:PlaceOrder){
 export async function closeDemoPosition(userId:string,accountId:string,positionId:string){
  return transaction(async c=>{
   const a=await c.query("SELECT id FROM trading_accounts WHERE id=$1 AND user_id=$2 AND account_type='demo'",[accountId,userId]);if(!a.rowCount)throw new Error("Demo account not found");
-  const p=await c.query("SELECT p.*,i.contract_size,q.bid,q.ask FROM positions p JOIN instruments i ON i.symbol=p.instrument JOIN market_quotes q ON q.instrument=p.instrument WHERE p.id=$1 AND p.account_id=$2 AND p.status='open' AND q.received_at>now()-interval '60 seconds' FOR UPDATE",[positionId,accountId]);if(!p.rowCount)throw new Error("Open position or fresh quote not found");
+  const p=await c.query("SELECT p.*,i.contract_size,q.bid,q.ask FROM positions p JOIN instruments i ON i.symbol=p.instrument JOIN market_quotes q ON q.instrument=p.instrument WHERE p.id=$1 AND p.account_id=$2 AND p.status='open' AND q.received_at>now()-interval '60 seconds' AND q.execution_ready=true FOR UPDATE",[positionId,accountId]);if(!p.rowCount)throw new Error("Open position or fresh quote not found");
   const x=p.rows[0],exit=D(x.side==="buy"?x.bid:x.ask),pnl=unrealizedPnl(x.side,x.entry_price,exit,x.quantity,x.contract_size);
   await c.query("UPDATE positions SET status='closed',closed_price=$1,realized_pnl=$2,closed_at=now() WHERE id=$3",[exit.toString(),pnl.toString(),positionId]);
   await c.query("INSERT INTO ledger_entries(account_id,entry_type,amount,currency,reference_type,reference_id,idempotency_key,metadata) VALUES($1,'realized_pnl',$2,'USD','position',$3,$4,$5)",[accountId,pnl.toString(),positionId,"close:"+positionId,JSON.stringify({exitPrice:exit.toString()})]);
