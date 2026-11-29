@@ -3,7 +3,7 @@ services:
     name: tradingprofx-api
     runtime: node
     plan: starter
-    buildCommand: npm install && npm run build:api
+    buildCommand: npm install && npm run build:api && npm run db:migrate
     startCommand: node dist-server/index.js
     healthCheckPath: /health
     envVars:
