@@ -18,6 +18,10 @@ export async function placeDemoOrder(input:PlaceOrder){
   const q=await c.query("SELECT * FROM market_quotes WHERE instrument=$1 AND received_at>now()-interval '60 seconds'",[input.symbol]);if(!q.rowCount)throw new Error("Fresh market quote unavailable; trading is disabled for this instrument");
   const qty=D(input.quantity);if(!qty.isFinite()||qty.lte(0)||qty.gt(100))throw new Error("Quantity must be greater than zero and no more than 100 lots");
   const quote=q.rows[0],fill=D(input.side==="buy"?quote.ask:quote.bid),notional=fill.mul(qty).mul(ir.rows[0].contract_size);
+  const sl=input.stopLoss?D(input.stopLoss):null,tp=input.takeProfit?D(input.takeProfit):null;
+  if((sl&&!sl.isFinite())||(tp&&!tp.isFinite())||(sl&&sl.lte(0))||(tp&&tp.lte(0)))throw new Error("Stop-loss and take-profit must be positive valid prices");
+  if(input.side==="buy"&&((sl&&sl.gte(fill))||(tp&&tp.lte(fill))))throw new Error("For a buy, stop-loss must be below entry and take-profit above entry");
+  if(input.side==="sell"&&((sl&&sl.lte(fill))||(tp&&tp.gte(fill))))throw new Error("For a sell, stop-loss must be above entry and take-profit below entry");
   const margin=requiredMargin(notional,ar.rows[0].leverage);
   const snap=await c.query("SELECT COALESCE(SUM(amount),0)::text AS balance FROM ledger_entries WHERE account_id=$1",[input.accountId]);
   const bal=D(snap.rows[0].balance);
