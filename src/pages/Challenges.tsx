@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { ArrowRight, ShieldCheck, Target, TrendingUp, Wallet } from "lucide-react";
 import { get, post } from "../api";
 import { useAuth, toast } from "../lib/store";
-import { Button } from "../components/UI";
 
 type Plan = {
   id: string; slug: string; name: string; account_size: string; fee_amount: string;
@@ -20,7 +18,7 @@ export default function ChallengesPage() {
     if (!user) { window.location.href = "/login?next=/challenges"; return; }
     setBusy(plan.id);
     try {
-      const result = await post<{ id: string; status: string }>("/v1/prop/evaluations", { planId: plan.id });
+      await post<{ id: string; status: string }>("/v1/prop/evaluations", { planId: plan.id });
       toast("success", "Challenge request created", "Payment verification is required before an evaluation account can be activated.");
       window.location.href = "/app/prop";
     } catch (e) {
