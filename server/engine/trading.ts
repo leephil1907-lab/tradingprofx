@@ -15,7 +15,8 @@ export async function placeDemoOrder(input:PlaceOrder){
   const prior=await c.query("SELECT response FROM idempotency_keys WHERE account_id=$1 AND key=$2",[input.accountId,input.idempotencyKey]);if(prior.rowCount)return prior.rows[0].response;
   const ar=await c.query("SELECT * FROM trading_accounts WHERE id=$1 AND user_id=$2 AND account_type='demo' AND status='active' FOR UPDATE",[input.accountId,input.userId]);if(!ar.rowCount)throw new Error("Active demo account not found");
   const ir=await c.query("SELECT * FROM instruments WHERE symbol=$1 AND enabled=true",[input.symbol]);if(!ir.rowCount)throw new Error("Instrument unavailable");
-  const q=await c.query("SELECT * FROM market_quotes WHERE instrument=$1 AND received_at>now()-interval '60 seconds'",[input.symbol]);if(!q.rowCount)throw new Error("Fresh market quote unavailable; trading is disabled for this instrument");\n  if(!q.rows[0].execution_ready||!q.rows[0].bid||!q.rows[0].ask)throw new Error("Provider has not supplied executable bid/ask prices; paper execution is disabled for this instrument");
+  const q=await c.query("SELECT * FROM market_quotes WHERE instrument=$1 AND received_at>now()-interval '60 seconds'",[input.symbol]);if(!q.rowCount)throw new Error("Fresh market quote unavailable; trading is disabled for this instrument");
+  if(!q.rows[0].execution_ready||!q.rows[0].bid||!q.rows[0].ask)throw new Error("Provider has not supplied executable bid/ask prices; paper execution is disabled for this instrument");
   const qty=D(input.quantity);if(!qty.isFinite()||qty.lte(0)||qty.gt(100))throw new Error("Quantity must be greater than zero and no more than 100 lots");
   const quote=q.rows[0],fill=D(input.side==="buy"?quote.ask:quote.bid),notional=fill.mul(qty).mul(ir.rows[0].contract_size);
   const sl=input.stopLoss?D(input.stopLoss):null,tp=input.takeProfit?D(input.takeProfit):null;
