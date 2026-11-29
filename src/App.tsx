@@ -21,6 +21,7 @@ const NotFoundPage = lazy(() => import("./pages/NotFound"));
 const LoginPage = lazy(() => import("./pages/Auth").then((m) => ({ default: m.LoginPage })));
 const RegisterPage = lazy(() => import("./pages/Auth").then((m) => ({ default: m.RegisterPage })));
 const OverviewPage = lazy(() => import("./pages/portal/Overview"));
+const PropDashboard = lazy(() => import("./pages/portal/Prop"));
 const TerminalPage = lazy(() => import("./pages/portal/Terminal"));
 const OrdersPage = lazy(() => import("./pages/portal/Orders").then((m) => ({ default: m.OrdersPage })));
 const HistoryPage = lazy(() => import("./pages/portal/Orders").then((m) => ({ default: m.HistoryPage })));
@@ -127,6 +128,7 @@ export default function App() {
                 <Route path="orders" element={<OrdersPage />} />
                 <Route path="history" element={<HistoryPage />} />
                 <Route path="backtests" element={<BacktestsPage />} />
+                <Route path="prop" element={<PropDashboard />} />
                 <Route path="funding" element={<FundingPage />} />
                 <Route path="kyc" element={<KycPage />} />
                 <Route path="support" element={<SupportPage />} />
