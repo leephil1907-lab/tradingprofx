@@ -41,7 +41,7 @@ async function poll() {
     await pool.query("INSERT INTO market_quotes(instrument,mid,bid,ask,execution_ready,execution_source,provider,source_time,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()) ON CONFLICT(instrument) DO UPDATE SET mid=EXCLUDED.mid,bid=EXCLUDED.bid,ask=EXCLUDED.ask,execution_ready=EXCLUDED.execution_ready,execution_source=EXCLUDED.execution_source,provider=EXCLUDED.provider,source_time=EXCLUDED.source_time,received_at=now()",[symbol,quote.last,quote.bid,quote.ask,executionReady,executionSource,quote.provider,sourceTime]);
     globalLastUpdate = quote.receivedAt;
     marketBus.emit("quote",quote);
-    if (executionReady) await triggerProtectiveOrders(symbol,bid,ask);
+    if (bid !== null && ask !== null) await triggerProtectiveOrders(symbol,bid,ask);
    } catch (error) { console.error("Market quote error",symbol,error instanceof Error?error.message:error); }
   }
  } finally { polling = false; }
@@ -60,7 +60,7 @@ export async function getQuotes() {
 export async function getCandles(symbol:string,interval:string,limit:number) {
  if (!pairs[symbol]) return [];
  let r=await pool.query("SELECT extract(epoch from open_time)::double precision AS time,open::float8,high::float8,low::float8,close::float8,COALESCE(volume,0)::float8 AS volume FROM market_candles WHERE instrument=$1 AND timeframe=$2 ORDER BY open_time DESC LIMIT $3",[symbol,interval,limit]);
- if (r.rowCount < Math.min(limit,80) && process.env.TWELVEDATA_API_KEY) {
+ if (r.rows.length < Math.min(limit,80) && process.env.TWELVEDATA_API_KEY) {
   const map:Record<string,string>={"1m":"1min","5m":"5min","15m":"15min","1h":"1h","4h":"4h","1d":"1day"};
   try {
    const url=new URL("https://api.twelvedata.com/time_series");
