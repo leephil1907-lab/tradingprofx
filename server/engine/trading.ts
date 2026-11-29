@@ -13,7 +13,7 @@ export async function accountSnapshot(accountId: string) {
   if (!a.rowCount) throw new Error("Account not found");
   const balance = await pool.query("SELECT COALESCE(SUM(amount),0)::text AS balance FROM ledger_entries WHERE account_id=$1", [accountId]);
   const positions = await pool.query(
-    "SELECT p.*,q.bid,q.ask,i.contract_size FROM positions p JOIN instruments i ON i.symbol=p.instrument LEFT JOIN market_quotes q ON q.instrument=p.instrument WHERE p.account_id=$1 AND p.status='open'",
+    "SELECT p.*,q.bid,q.ask,q.received_at,q.execution_ready,i.contract_size FROM positions p JOIN instruments i ON i.symbol=p.instrument LEFT JOIN market_quotes q ON q.instrument=p.instrument WHERE p.account_id=$1 AND p.status='open'",
     [accountId]
   );
   let floating = new Decimal(0), used = new Decimal(0);
