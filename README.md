@@ -1,56 +1,74 @@
 # TradingProFX
 
-TradingProFX is a modular trading-platform application scaffold designed for a TradingPRO-inspired broker experience: public website, authenticated client portal, market terminal, risk controls, portfolio, funding workflows and administration.
+A TradingPRO-inspired trading platform foundation with a React client portal, Fastify API, PostgreSQL persistence, isolated paper-trading engine and a Twelve Data market-data adapter.
 
-## Status
+## Implemented in this repository
 
-This repository was empty when implementation began. This commit establishes the frontend foundation and a documented production architecture. It does **not** claim that live brokerage execution, payments, KYC, or market-data credentials are connected.
+### Web application
+- React 18, TypeScript, Vite and responsive trading workspace
+- Registration and login screens
+- Authenticated client dashboard
+- Market watch driven by backend quotes (no hardcoded sample prices)
+- Lightweight Charts candlestick component backed by historical OHLC candles
+- WebSocket quote stream
+- Demo order ticket, positions and close-position action
+- Visible feed and disconnected states
 
-## Stack
+### API and persistence
+- Fastify API with CORS, Helmet and rate limiting
+- Password hashing with bcrypt and signed JWT sessions
+- PostgreSQL schema and migration runner
+- User-owned account and position routes
+- Instrument registry and market quote/candle endpoints
+- Idempotent paper order placement
+- Demo account creation with a 10,000 USD paper opening balance
+- Decimal.js P&L, margin and equity calculations
+- Persistent orders, positions, immutable ledger postings and audit events
+- Demo stop-loss / take-profit trigger processing from fresh quotes
+- Funding request, KYC metadata, support ticket and notification workflows
+- Admin review endpoints for KYC and funding requests
 
-- React 18 + TypeScript + Vite
-- Tailwind CSS
-- React Router
-- Lightweight Charts
-- TanStack Query
-- Zustand
-- Node.js/Fastify API (planned backend workspace)
-- PostgreSQL/Supabase (planned persistence)
-- Redis/WebSockets (planned realtime infrastructure)
+## Technology
 
-## Development
+- Frontend: React, TypeScript, Vite, Tailwind, React Router, TanStack Query, Zustand, Lightweight Charts
+- API: Node.js 20, Fastify, Zod, PostgreSQL
+- Financial math: Decimal.js
+- Authentication: bcryptjs + jose JWT
+- Market data: Twelve Data REST quote and time-series endpoints, internal WebSocket broadcast
+
+## Local development
+
+1. Install Node.js 20+ and PostgreSQL 15+.
+2. Install dependencies: `npm install`.
+3. Copy `server/.env.example` to `.env` and set the database URL and a strong JWT secret.
+4. Build API output and apply schema: `npm run build:api && npm run db:migrate`.
+5. Start API: `npm run dev:api`.
+6. In another terminal, set `VITE_API_BASE_URL=http://localhost:8080` in the root `.env` and run `npm run dev`.
+
+## Market data setup
+
+Set `TWELVEDATA_API_KEY` in the API service environment. The adapter requests quote and historical time-series data for the supported instruments. Provider entitlements, request quotas and symbol availability apply. Without a valid key, the app correctly shows disconnected/no-data states and blocks paper order execution that requires a fresh quote.
+
+## Deployment
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [render.yaml](render.yaml). Configure PostgreSQL, `JWT_SECRET`, `CORS_ORIGIN`, `TWELVEDATA_API_KEY`, and frontend `VITE_API_BASE_URL`.
+
+## Trading safety and boundaries
+
+- The implemented execution engine is **paper/demo only**.
+- There is no live brokerage order route or broker credential handling in this build.
+- Funding endpoints are request/review workflows; they do not process card, bank, crypto or payout transactions.
+- KYC stores submission metadata and a storage key; secure document upload, vendor verification and regulatory workflows still need a configured provider.
+- Social/copy-trading and backtesting tables are present as foundations; full execution, strategy runtime, partner commissions and research UI remain to be implemented.
+- Live trading must not be enabled until an authorized broker, market-data entitlement, jurisdictional compliance, operational risk controls and reconciliation are integrated and verified.
+
+## Quality checks
 
 ```bash
-npm install
-npm run dev
+npm run typecheck
+npm run build
+npm run build:api
+npm run test:engine
 ```
 
-## Environment
-
-Copy `.env.example` to `.env`. Never put provider secrets in Vite-prefixed variables; browser-exposed variables are public.
-
-## Architecture principles
-
-1. One account and ledger model; no duplicated financial state.
-2. Decimal-safe monetary arithmetic on the server.
-3. Separate demo and live account namespaces and ledgers.
-4. Live trading remains disabled until an authorized execution adapter, market data, risk configuration and compliance controls are verified.
-5. Market quotes must expose provider and freshness status.
-6. All privileged actions are server-authorized and audited.
-7. Payment credits are posted only after signed provider webhook verification.
-
-## Planned modules
-
-- Public site and content
-- Authentication, profiles and KYC
-- Client portal and account management
-- Market data adapters and WebSocket gateway
-- Charting, indicators and watchlists
-- Order management and execution adapters
-- Risk, margin, positions and immutable ledger
-- Deposits, withdrawals and reconciliation
-- Admin, audit, support and notifications
-- Research, backtesting and paper trading
-- Partnerships and social trading
-
-See `docs/ARCHITECTURE.md` and `docs/IMPLEMENTATION_PLAN.md`.
+GitHub Actions runs the frontend typecheck/build and backend build/financial-math tests on pushes and pull requests.
