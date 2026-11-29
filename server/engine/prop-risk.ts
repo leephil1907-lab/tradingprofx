@@ -47,6 +47,12 @@ export async function evaluatePropAccounts() {
   for (const evaluation of evaluations.rows) {
     try {
       const snapshot = await accountSnapshot(evaluation.account_id);
+      const hasUnpricedPosition = snapshot.positions.some((position: any) =>
+        !position.bid || !position.ask || !position.execution_ready || !position.received_at ||
+        Date.now() - new Date(position.received_at).getTime() > 120_000
+      );
+      // Never evaluate or pass an account using missing/stale marks.
+      if (hasUnpricedPosition) continue;
       const equity = new Decimal(snapshot.equity);
       const initial = new Decimal(evaluation.initial_balance);
       const rules = evaluation.rules_snapshot as Record<string, string | number>;
