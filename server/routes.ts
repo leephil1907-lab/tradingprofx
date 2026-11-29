@@ -30,13 +30,15 @@ const orderSchema = z.object({
 const UPLOADS_DIR = path.resolve(process.cwd(), "server", "uploads");
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-const PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || "tpfx-demo-payment-webhook-secret";
+const PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || (process.env.NODE_ENV === "production" ? "" : "local-development-only-payment-secret");
 function providerSignature(ref: string) {
+  if (!PAYMENT_WEBHOOK_SECRET) throw new Error("PAYMENT_WEBHOOK_SECRET is required before payment confirmation can be enabled");
   return crypto.createHmac("sha256", PAYMENT_WEBHOOK_SECRET).update(ref).digest("hex");
 }
 
 /** Credits a pending deposit after verifying the provider signature (same path used by real PSP webhooks). */
 async function confirmDeposit(providerRef: string, signature: string): Promise<{ ok: boolean; error?: string }> {
+  if (!PAYMENT_WEBHOOK_SECRET) return { ok: false, error: "Payment webhook is not configured" };
   const expected = providerSignature(providerRef);
   if (signature.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
     return { ok: false, error: "Invalid provider signature" };
@@ -410,6 +412,11 @@ export async function routes(app: FastifyInstance) {
   });
   app.post("/v1/funding/deposits/checkout", { preHandler: requireAuth }, async (req, reply) => {
     const u = (req as any).user;
+    // The built-in checkout simulator must never credit balances in production.
+    // A real PSP adapter must create the checkout session and verify its signed webhook.
+    if (process.env.NODE_ENV === "production" || process.env.ENABLE_DEMO_PAYMENTS !== "true") {
+      return reply.code(503).send({ error: "Deposits are temporarily unavailable until a live payment provider is configured. No funds have been charged." });
+    }
     const p = z.object({
       accountId: z.string().uuid(),
       amount: z.string().regex(/^\d+(\.\d{1,2})?$/),
@@ -427,11 +434,11 @@ export async function routes(app: FastifyInstance) {
       [u.id, p.data.accountId, p.data.amount, p.data.method, ref]
     );
     await recordAudit(u.id, "payment.checkout.created", "funding_request", r.rows[0].id, { amount: p.data.amount, method: p.data.method, ref });
-    // Demo payment provider: confirms through the same signature-verified webhook path after a short delay.
+    // Local-only simulator for development. Production is blocked above.
     setTimeout(() => {
       void confirmDeposit(ref, providerSignature(ref)).catch((error) => app.log.error(error));
     }, 4000);
-    return reply.code(201).send({ ...r.rows[0], note: "Demo payment provider will confirm this transaction in a few seconds via the verified webhook path." });
+    return reply.code(201).send({ ...r.rows[0], note: "Development payment simulation is enabled. This is not a real charge." });
   });
   app.post("/v1/payments/webhook", async (req, reply) => {
     const p = z.object({ ref: z.string().min(4), signature: z.string().min(10) }).safeParse(req.body);
