@@ -7,6 +7,7 @@ import { pool, transaction } from "./db.js";
 import { hashPassword, issueToken, recordAudit, requireAdmin, requireAuth, verifyPassword } from "./auth.js";
 import { accountSnapshot, cancelDemoOrder, closeDemoPosition, modifyPositionProtection, notifyUser, placeDemoOrder } from "./engine/trading.js";
 import { runSmaBacktest } from "./engine/backtest.js";
+import { evaluatePropAccounts } from "./engine/prop-risk.js";
 import { getCandles, getQuotes, marketStatus } from "./market-data.js";
 import { emailStatus, sendEmail } from "./mailer.js";
 
@@ -188,6 +189,10 @@ export async function routes(app: FastifyInstance) {
         [a.rows[0].id, item.initial_balance, item.id, "prop-seed:"+item.id, JSON.stringify({ simulatedCapital: true })]
       );
       await c.query(
+        "INSERT INTO prop_risk_state(evaluation_id,daily_start_date,daily_start_equity,last_equity) VALUES($1,CURRENT_DATE,$2,$2)",
+        [item.id, item.initial_balance]
+      );
+      await c.query(
         "UPDATE prop_evaluations SET account_id=$1,status='active',payment_status='paid',start_at=now(),end_at=now()+($2::text||' days')::interval,updated_at=now() WHERE id=$3",
         [a.rows[0].id, item.rules_snapshot.maxDurationDays || 30, item.id]
       );
@@ -334,6 +339,7 @@ export async function routes(app: FastifyInstance) {
     const key = req.headers["idempotency-key"];
     if (typeof key !== "string" || key.length < 8 || key.length > 128) return reply.code(400).send({ error: "A valid Idempotency-Key header is required" });
     try {
+      await evaluatePropAccounts();
       return await placeDemoOrder({ ...p.data, userId: u.id, idempotencyKey: key });
     } catch (e) {
       return reply.code(422).send({ error: e instanceof Error ? e.message : "Order rejected" });
