@@ -39,6 +39,7 @@ const AdminTickets = lazy(() => import("./pages/admin/AdminPages").then((m) => (
 const AdminInstruments = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminInstruments })));
 const AdminAudit = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminAudit })));
 const AdminEmails = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminEmails })));
+const AdminProp = lazy(() => import("./pages/admin/AdminProp"));
 
 function RouteLoader() {
   return (
@@ -147,6 +148,7 @@ export default function App() {
                 <Route path="users" element={<AdminUsers />} />
                 <Route path="users/:id" element={<AdminUserDetail />} />
                 <Route path="funding" element={<AdminFunding />} />
+                <Route path="prop" element={<AdminProp />} />
                 <Route path="kyc" element={<AdminKyc />} />
                 <Route path="tickets" element={<AdminTickets />} />
                 <Route path="instruments" element={<AdminInstruments />} />
