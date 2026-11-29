@@ -3,7 +3,7 @@ import { pool } from "./db.js";
 export const marketBus=new EventEmitter();
 const pairs:Record<string,string>={EURUSD:"EUR/USD",GBPUSD:"GBP/USD",USDJPY:"USD/JPY",XAUUSD:"XAU/USD",BTCUSD:"BTC/USD"};
 let timer:NodeJS.Timeout|undefined;
-export function marketStatus(){return {provider:process.env.TWELVEDATA_API_KEY?"twelvedata":"unconfigured",connected:Boolean(process.env.TWELVEDATA_API_KEY),lastUpdate:globalLastUpdate, message:process.env.TWELVEDATA_API_KEY?"Waiting for provider quotes":"Set TWELVEDATA_API_KEY to enable live market data"};}
+export function marketStatus(){const fresh=Boolean(globalLastUpdate&&Date.now()-new Date(globalLastUpdate).getTime()<60000);return {provider:process.env.TWELVEDATA_API_KEY?"twelvedata":"unconfigured",connected:fresh,lastUpdate:globalLastUpdate,message:fresh?"Live provider quotes received":process.env.TWELVEDATA_API_KEY?"Provider configured; waiting for valid quotes":"Set TWELVEDATA_API_KEY to enable live market data"};}
 let globalLastUpdate:string|null=null;
 async function poll(){
  const key=process.env.TWELVEDATA_API_KEY;if(!key)return;
