@@ -11,7 +11,9 @@
 
 Set `DATABASE_URL`, `JWT_SECRET` (32+ random bytes), `CORS_ORIGIN` (exact production web origin), `TWELVEDATA_API_KEY`, `DATABASE_SSL=true`, and `NODE_ENV=production`.
 
-The Render blueprint runs `npm run db:migrate` after compiling the API. For manual setup, run `npm run build:api && npm run db:migrate`. The API health check is `/health`.\n\nAfter the first user registers, bootstrap the initial administrator from a trusted terminal with `ADMIN_EMAIL=existing-user@example.com npm run admin:promote` while the API database environment is configured. The command promotes only an existing account and records an audit event. Sign out and sign back in to refresh the role claim.
+The Render blueprint runs `npm run db:migrate` after compiling the API. For manual setup, run `npm run build:api && npm run db:migrate`. The API health check is `/health`.
+
+After the first user registers, bootstrap the initial administrator from a trusted terminal with `ADMIN_EMAIL=existing-user@example.com npm run admin:promote` while the API database environment is configured. The command promotes only an existing account and records an audit event. Sign out and sign back in to refresh the role claim.
 
 ## Web environment
 
