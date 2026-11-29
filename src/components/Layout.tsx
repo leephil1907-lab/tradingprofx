@@ -101,13 +101,6 @@ const NAV: NavEntry[] = [
           { label: "Identity verification", to: "/app/kyc", desc: "KYC upload and review", icon: FileCheck2 },
         ],
       },
-      {
-        title: "For operators",
-        links: [
-          { label: "Admin panel", to: "/admin", desc: "Users, funding, KYC, audit", icon: ShieldCheck },
-          { label: "Platform overview", to: "/platforms", desc: "Everything in one place" },
-        ],
-      },
     ],
     feature: { title: "One account, every screen", body: "The portal and terminal share the same PostgreSQL-backed account, positions and history — nothing is mocked.", to: "/platforms", cta: "See the platform" },
   },
@@ -218,12 +211,6 @@ const NAV: NavEntry[] = [
           { label: "Terms of use", to: "/legal", desc: "Demo environment terms" },
           { label: "Risk disclosure", to: "/legal", desc: "Leverage and loss risk" },
           { label: "Privacy", to: "/legal", desc: "How data is handled" },
-        ],
-      },
-      {
-        title: "For staff",
-        links: [
-          { label: "Admin panel", to: "/admin", desc: "Operational controls", icon: ShieldCheck },
         ],
       },
     ],
