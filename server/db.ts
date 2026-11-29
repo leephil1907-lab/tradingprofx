@@ -1,4 +1,5 @@
-import pg from "pg";\nimport type { PoolClient } from "pg";
+import pg from "pg";
+import type { PoolClient } from "pg";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 const { Pool } = pg;
