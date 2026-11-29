@@ -1,0 +1,78 @@
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE TABLE IF NOT EXISTS users (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), email TEXT NOT NULL UNIQUE,
+ password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
+ role TEXT NOT NULL DEFAULT 'client' CHECK(role IN ('client','admin','support','risk')),
+ email_verified_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS trading_accounts (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id),
+ account_type TEXT NOT NULL CHECK(account_type IN ('demo','live')),
+ currency CHAR(3) NOT NULL DEFAULT 'USD', leverage INTEGER NOT NULL DEFAULT 100 CHECK(leverage BETWEEN 1 AND 500),
+ status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','suspended','closed')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS accounts_user_idx ON trading_accounts(user_id);
+CREATE TABLE IF NOT EXISTS instruments (
+ symbol TEXT PRIMARY KEY, name TEXT NOT NULL, asset_class TEXT NOT NULL DEFAULT 'forex',
+ base_currency TEXT, quote_currency TEXT, price_precision SMALLINT NOT NULL DEFAULT 5,
+ quantity_precision SMALLINT NOT NULL DEFAULT 2, contract_size NUMERIC(24,8) NOT NULL DEFAULT 100000,
+ margin_rate NUMERIC(12,8) NOT NULL DEFAULT 0.01, enabled BOOLEAN NOT NULL DEFAULT true
+);
+INSERT INTO instruments(symbol,name,asset_class,base_currency,quote_currency,price_precision,quantity_precision,contract_size,margin_rate) VALUES
+ ('EURUSD','Euro / US Dollar','forex','EUR','USD',5,2,100000,0.01),
+ ('GBPUSD','British Pound / US Dollar','forex','GBP','USD',5,2,100000,0.01),
+ ('USDJPY','US Dollar / Japanese Yen','forex','USD','JPY',3,2,100000,0.01),
+ ('XAUUSD','Gold / US Dollar','metal','XAU','USD',2,2,100,0.02),
+ ('BTCUSD','Bitcoin / US Dollar','crypto','BTC','USD',2,6,1,0.25)
+ON CONFLICT(symbol) DO NOTHING;
+CREATE TABLE IF NOT EXISTS ledger_entries (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), account_id UUID NOT NULL REFERENCES trading_accounts(id),
+ entry_type TEXT NOT NULL, amount NUMERIC(28,10) NOT NULL, currency CHAR(3) NOT NULL,
+ reference_type TEXT NOT NULL, reference_id UUID, idempotency_key TEXT NOT NULL,
+ metadata JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ UNIQUE(account_id,idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS ledger_account_created_idx ON ledger_entries(account_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS orders (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), account_id UUID NOT NULL REFERENCES trading_accounts(id),
+ instrument TEXT NOT NULL REFERENCES instruments(symbol), side TEXT NOT NULL CHECK(side IN ('buy','sell')),
+ order_type TEXT NOT NULL CHECK(order_type IN ('market','limit','stop')),
+ quantity NUMERIC(24,8) NOT NULL CHECK(quantity > 0), requested_price NUMERIC(24,10),
+ stop_loss NUMERIC(24,10), take_profit NUMERIC(24,10),
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','filled','cancelled','rejected')),
+ fill_price NUMERIC(24,10), idempotency_key TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ filled_at TIMESTAMPTZ, UNIQUE(account_id,idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS orders_account_idx ON orders(account_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS positions (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), account_id UUID NOT NULL REFERENCES trading_accounts(id),
+ order_id UUID NOT NULL UNIQUE REFERENCES orders(id), instrument TEXT NOT NULL REFERENCES instruments(symbol),
+ side TEXT NOT NULL CHECK(side IN ('buy','sell')), quantity NUMERIC(24,8) NOT NULL,
+ entry_price NUMERIC(24,10) NOT NULL, stop_loss NUMERIC(24,10), take_profit NUMERIC(24,10),
+ status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','closed')),
+ realized_pnl NUMERIC(28,10) NOT NULL DEFAULT 0, closed_price NUMERIC(24,10),
+ opened_at TIMESTAMPTZ NOT NULL DEFAULT now(), closed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS positions_account_status_idx ON positions(account_id,status);
+CREATE TABLE IF NOT EXISTS market_quotes (
+ instrument TEXT PRIMARY KEY REFERENCES instruments(symbol), bid NUMERIC(24,10) NOT NULL,
+ ask NUMERIC(24,10) NOT NULL, provider TEXT NOT NULL, source_time TIMESTAMPTZ NOT NULL,
+ received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS market_candles (
+ instrument TEXT NOT NULL REFERENCES instruments(symbol), timeframe TEXT NOT NULL,
+ open_time TIMESTAMPTZ NOT NULL, open NUMERIC(24,10) NOT NULL, high NUMERIC(24,10) NOT NULL,
+ low NUMERIC(24,10) NOT NULL, close NUMERIC(24,10) NOT NULL, volume NUMERIC(28,10),
+ provider TEXT NOT NULL, PRIMARY KEY(instrument,timeframe,open_time)
+);
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+ account_id UUID NOT NULL REFERENCES trading_accounts(id), key TEXT NOT NULL,
+ response JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ PRIMARY KEY(account_id,key)
+);
+CREATE TABLE IF NOT EXISTS audit_events (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), actor_id UUID REFERENCES users(id),
+ action TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT,
+ ip_address INET, metadata JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
