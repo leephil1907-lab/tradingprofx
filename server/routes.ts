@@ -95,6 +95,96 @@ export async function routes(app: FastifyInstance) {
     return { symbol: p.symbol, interval, candles: await getCandles(p.symbol, interval, Math.min(1000, Math.max(1, Number(q.limit) || 300))) };
   });
 
+
+  // ---------------------------------------------------------- prop trading
+  app.get("/v1/prop/plans", async () => {
+    const r = await pool.query(
+      "SELECT id,slug,name,account_size::text,fee_amount::text,profit_target_pct::text,daily_loss_pct::text,max_loss_pct::text,min_trading_days,max_duration_days,reward_split_pct::text FROM prop_plans WHERE enabled=true ORDER BY account_size"
+    );
+    return r.rows;
+  });
+  app.post("/v1/prop/evaluations", { preHandler: requireAuth }, async (req, reply) => {
+    const user = (req as any).user;
+    const p = z.object({ planId: z.string().uuid() }).safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "Select a valid challenge plan" });
+    const result = await transaction(async (c) => {
+      const plan = await c.query("SELECT * FROM prop_plans WHERE id=$1 AND enabled=true", [p.data.planId]);
+      if (!plan.rowCount) return null;
+      const v = plan.rows[0];
+      const rules = {
+        profitTargetPct: String(v.profit_target_pct),
+        dailyLossPct: String(v.daily_loss_pct),
+        maxLossPct: String(v.max_loss_pct),
+        minTradingDays: v.min_trading_days,
+        maxDurationDays: v.max_duration_days,
+        rewardSplitPct: String(v.reward_split_pct),
+      };
+      const e = await c.query(
+        "INSERT INTO prop_evaluations(user_id,plan_id,initial_balance,rules_snapshot) VALUES($1,$2,$3,$4) RETURNING id,status,payment_status,created_at",
+        [user.id, v.id, v.account_size, JSON.stringify(rules)]
+      );
+      await c.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'prop.challenge.requested','prop_evaluation',$2,$3)",
+        [user.id, e.rows[0].id, JSON.stringify({ plan: v.slug, fee: v.fee_amount })]);
+      return { ...e.rows[0], plan: { name: v.name, accountSize: String(v.account_size), fee: String(v.fee_amount) } };
+    });
+    if (!result) return reply.code(404).send({ error: "Challenge plan not found" });
+    return reply.code(201).send(result);
+  });
+  app.get("/v1/prop/evaluations", { preHandler: requireAuth }, async (req) => {
+    const user = (req as any).user;
+    const r = await pool.query(
+      `SELECT e.id,e.status,e.phase,e.initial_balance::text,e.rules_snapshot,e.payment_status,e.start_at,e.end_at,e.failure_reason,e.created_at,
+              p.name AS plan_name,p.slug,p.reward_split_pct::text,a.id AS trading_account_id
+       FROM prop_evaluations e JOIN prop_plans p ON p.id=e.plan_id
+       LEFT JOIN trading_accounts a ON a.id=e.account_id
+       WHERE e.user_id=$1 ORDER BY e.created_at DESC`,
+      [user.id]
+    );
+    return r.rows;
+  });
+  app.get("/v1/admin/prop/evaluations", { preHandler: requireAdmin }, async (req) => {
+    const q = req.query as { status?: string };
+    const r = await pool.query(
+      `SELECT e.*,p.name AS plan_name,p.fee_amount::text,u.email,u.display_name
+       FROM prop_evaluations e JOIN prop_plans p ON p.id=e.plan_id JOIN users u ON u.id=e.user_id
+       WHERE ($1='' OR e.status=$1) ORDER BY e.created_at DESC LIMIT 300`,
+      [q.status || ""]
+    );
+    return r.rows;
+  });
+  app.post("/v1/admin/prop/evaluations/:id/activate", { preHandler: requireAdmin }, async (req, reply) => {
+    const admin = (req as any).user;
+    const result = await transaction(async (c) => {
+      const e = await c.query(
+        "SELECT e.*,p.name AS plan_name FROM prop_evaluations e JOIN prop_plans p ON p.id=e.plan_id WHERE e.id=$1 FOR UPDATE",
+        [(req.params as any).id]
+      );
+      if (!e.rowCount) return { error: "Challenge request not found" };
+      const item = e.rows[0];
+      if (item.status !== "awaiting_payment" || item.payment_status !== "paid") return { error: "A verified payment is required before activation" };
+      if (item.account_id) return { error: "Challenge already has a trading account" };
+      const a = await c.query(
+        "INSERT INTO trading_accounts(user_id,account_type,currency,leverage) VALUES($1,'demo','USD',100) RETURNING id",
+        [item.user_id]
+      );
+      await c.query(
+        "INSERT INTO ledger_entries(account_id,entry_type,amount,currency,reference_type,reference_id,idempotency_key,metadata) VALUES($1,'prop_initial_balance',$2,'USD','prop_evaluation',$3,$4,$5)",
+        [a.rows[0].id, item.initial_balance, item.id, "prop-seed:"+item.id, JSON.stringify({ simulatedCapital: true })]
+      );
+      await c.query(
+        "UPDATE prop_evaluations SET account_id=$1,status='active',payment_status='paid',start_at=now(),end_at=now()+($2::text||' days')::interval,updated_at=now() WHERE id=$3",
+        [a.rows[0].id, item.rules_snapshot.maxDurationDays || 30, item.id]
+      );
+      await c.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'prop.challenge.activated','prop_evaluation',$2,$3)",
+        [admin.id, item.id, JSON.stringify({ accountId: a.rows[0].id })]);
+      await c.query("INSERT INTO notifications(user_id,title,body) VALUES($1,'Prop challenge activated',$2)",
+        [item.user_id, `Your ${item.plan_name} evaluation is activated. Trading capital is simulated and subject to the published rules.`]);
+      return { id: item.id, accountId: a.rows[0].id, status: "active" };
+    });
+    if ("error" in result) return reply.code(422).send({ error: result.error });
+    return result;
+  });
+
   // ------------------------------------------------------------------ auth
   app.post("/v1/auth/register", async (req, reply) => {
     const parsed = registerSchema.safeParse(req.body);
