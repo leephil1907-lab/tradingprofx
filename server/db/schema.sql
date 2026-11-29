@@ -76,3 +76,56 @@ CREATE TABLE IF NOT EXISTS audit_events (
  action TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT,
  ip_address INET, metadata JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS funding_requests (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id),
+ account_id UUID NOT NULL REFERENCES trading_accounts(id), direction TEXT NOT NULL CHECK(direction IN ('deposit','withdrawal')),
+ amount NUMERIC(28,10) NOT NULL CHECK(amount>0), currency CHAR(3) NOT NULL DEFAULT 'USD',
+ method TEXT NOT NULL, reference TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','cancelled')),
+ reviewed_by UUID REFERENCES users(id), reviewed_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS funding_user_idx ON funding_requests(user_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS kyc_submissions (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id),
+ legal_name TEXT NOT NULL, country_code CHAR(2) NOT NULL, document_type TEXT NOT NULL,
+ document_storage_key TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','needs_information')),
+ reviewer_id UUID REFERENCES users(id), review_note TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), reviewed_at TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS support_tickets (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id),
+ subject TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'general',
+ status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','pending','resolved','closed')),
+ priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('low','normal','high','urgent')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS support_messages (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), ticket_id UUID NOT NULL REFERENCES support_tickets(id),
+ sender_id UUID NOT NULL REFERENCES users(id), body TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS notifications (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id),
+ title TEXT NOT NULL, body TEXT NOT NULL, read_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS referral_codes (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL UNIQUE REFERENCES users(id),
+ code TEXT NOT NULL UNIQUE, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS copy_relationships (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), follower_id UUID NOT NULL REFERENCES users(id),
+ provider_id UUID NOT NULL REFERENCES users(id), allocation NUMERIC(12,4) NOT NULL CHECK(allocation>0 AND allocation<=100),
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','active','paused','cancelled')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(follower_id,provider_id)
+);
+CREATE TABLE IF NOT EXISTS trading_strategies (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id),
+ name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', config JSONB NOT NULL DEFAULT '{}',
+ visibility TEXT NOT NULL DEFAULT 'private' CHECK(visibility IN ('private','public')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS backtest_runs (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id),
+ strategy_id UUID REFERENCES trading_strategies(id), instrument TEXT NOT NULL REFERENCES instruments(symbol),
+ timeframe TEXT NOT NULL, from_time TIMESTAMPTZ NOT NULL, to_time TIMESTAMPTZ NOT NULL,
+ status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','running','completed','failed')),
+ metrics JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), completed_at TIMESTAMPTZ
+);
