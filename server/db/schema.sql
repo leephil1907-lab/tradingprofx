@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS positions (
 CREATE INDEX IF NOT EXISTS positions_account_status_idx ON positions(account_id,status);
 CREATE TABLE IF NOT EXISTS market_quotes (
  instrument TEXT PRIMARY KEY REFERENCES instruments(symbol), mid NUMERIC(24,10) NOT NULL,
- bid NUMERIC(24,10), ask NUMERIC(24,10), execution_ready BOOLEAN NOT NULL DEFAULT false,
+ bid NUMERIC(24,10), ask NUMERIC(24,10), execution_ready BOOLEAN NOT NULL DEFAULT false, execution_source TEXT NOT NULL DEFAULT 'none',
  provider TEXT NOT NULL, source_time TIMESTAMPTZ NOT NULL, received_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS market_candles (
