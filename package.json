@@ -12,7 +12,8 @@
     "start:api": "node dist-server/index.js",
     "build:api": "tsc -p tsconfig.server.json && mkdir -p dist-server/db && cp server/db/schema.sql dist-server/db/schema.sql",
     "db:migrate": "node dist-server/migrate.js",
-    "test:engine": "tsx --test server/engine/*.test.ts"
+    "test:engine": "tsx --test server/engine/*.test.ts",
+    "admin:promote": "tsx server/scripts/promote-admin.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.62.8",
@@ -48,5 +49,8 @@
     "@types/node": "^22.10.2",
     "@types/pg": "^8.11.10",
     "tsx": "^4.19.2"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
