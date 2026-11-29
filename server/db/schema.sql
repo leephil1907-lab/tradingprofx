@@ -41,11 +41,6 @@ INSERT INTO instruments(symbol,name,asset_class,base_currency,quote_currency,pri
  ('NAS100','Nasdaq 100 Index','index','USD','USD',2,2,1,0.02),
  ('GER40','DAX 40 Index','index','EUR','EUR',2,2,1,0.02)
 ON CONFLICT(symbol) DO NOTHING;
-ALTER TABLE positions ADD COLUMN IF NOT EXISTS close_reason TEXT;
-ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS provider_ref TEXT;
-ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS method_details TEXT;
-CREATE INDEX IF NOT EXISTS orders_status_idx ON orders(status) WHERE status='pending';
-CREATE INDEX IF NOT EXISTS funding_status_idx ON funding_requests(status,created_at DESC);
 CREATE TABLE IF NOT EXISTS ledger_entries (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), account_id UUID NOT NULL REFERENCES trading_accounts(id),
  entry_type TEXT NOT NULL, amount NUMERIC(28,10) NOT NULL, currency CHAR(3) NOT NULL,
@@ -149,3 +144,10 @@ CREATE TABLE IF NOT EXISTS backtest_runs (
  status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','running','completed','failed')),
  metrics JSONB NOT NULL DEFAULT '{}', created_at TIMESTAMPTZ NOT NULL DEFAULT now(), completed_at TIMESTAMPTZ
 );
+
+-- Late additions (safe on both fresh and existing databases)
+ALTER TABLE positions ADD COLUMN IF NOT EXISTS close_reason TEXT;
+ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS provider_ref TEXT;
+ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS method_details TEXT;
+CREATE INDEX IF NOT EXISTS orders_status_idx ON orders(status) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS funding_status_idx ON funding_requests(status,created_at DESC);

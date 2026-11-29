@@ -13,7 +13,7 @@ Everything below was verified end-to-end in a clean environment against PostgreS
 | Frontend build (`npm run build`) | Passing |
 | API build (`npm run build:api`) | Passing (decimal.js NodeNext import fix) |
 | Engine tests (`npm run test:engine`) | 4/4 passing |
-| PostgreSQL schema + migrations | Applied; 16 instruments seeded |
+| PostgreSQL schema + migrations | Applied to Supabase (19 tables, 16 instruments, admin account seeded) |
 | Registration / login / sessions | Verified (bcrypt + JWT, suspension checks) |
 | Market quotes (fallback feed) | Verified — Kraken crypto bid/ask + Yahoo FX/metals/indices |
 | Candles + charts (6 timeframes) | Verified — Kraken OHLC + Yahoo chart history |
@@ -45,15 +45,19 @@ process (and a single Render service) runs the whole platform.
 
 ### 1. PostgreSQL (required)
 
-Any PostgreSQL 15+ works. Recommended: **Supabase** (free tier) — create a project, then use the
-**connection pooler** string from Project Settings → Database:
+Any PostgreSQL 15+ works. This project has been provisioned and verified against **Supabase** (project
+`tradingprofx`, eu-west-1) — schema, instruments and admin account are already applied there.
+
+Use the **connection pooler** string from Project Settings → Database (the host prefix varies per project —
+`aws-0-…` or `aws-1-…`; copy the exact host from the dashboard):
 
 ```
-postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
+postgresql://postgres.<project-ref>:<password>@aws-1-<region>.pooler.supabase.com:5432/postgres
 ```
 
-Set `DATABASE_URL` to that string and `DATABASE_SSL=true`. The schema is applied by `npm run db:migrate`
-(it is idempotent and safe to re-run).
+Set `DATABASE_URL` to that string and `DATABASE_SSL=true` (certificate-verifying TLS). If your environment
+sits behind a TLS-inspecting proxy, `DATABASE_SSL=no-verify` encrypts without verification. The schema is
+applied by `npm run db:migrate` — it is idempotent and safe to re-run on fresh or existing databases.
 
 ### 2. API + client on Render
 

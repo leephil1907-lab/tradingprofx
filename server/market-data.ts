@@ -369,10 +369,26 @@ export async function getCandles(symbol: string, interval: string, limit: number
   let r = await read();
   if (r.rows.length < Math.min(limit, 80)) {
     const { candles, provider } = await fetchCandles(spec, interval, limit);
-    for (const c of candles) {
+    if (candles.length) {
+      // Single batched upsert — one round trip even over a remote (pooler) database.
       await pool.query(
-        "INSERT INTO market_candles(instrument,timeframe,open_time,open,high,low,close,volume,provider) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(instrument,timeframe,open_time) DO UPDATE SET open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,volume=EXCLUDED.volume,provider=EXCLUDED.provider",
-        [symbol, interval, new Date(c.time * 1000), c.open, c.high, c.low, c.close, c.volume, provider]
+        `INSERT INTO market_candles(instrument,timeframe,open_time,open,high,low,close,volume,provider)
+         SELECT $1, $2, t, o, h, l, c, v, $3
+         FROM unnest($4::timestamptz[], $5::numeric[], $6::numeric[], $7::numeric[], $8::numeric[], $9::numeric[]) AS x(t,o,h,l,c,v)
+         ON CONFLICT(instrument,timeframe,open_time) DO UPDATE SET
+           open=EXCLUDED.open, high=EXCLUDED.high, low=EXCLUDED.low, close=EXCLUDED.close,
+           volume=EXCLUDED.volume, provider=EXCLUDED.provider`,
+        [
+          symbol,
+          interval,
+          provider,
+          candles.map((c) => new Date(c.time * 1000).toISOString()),
+          candles.map((c) => String(c.open)),
+          candles.map((c) => String(c.high)),
+          candles.map((c) => String(c.low)),
+          candles.map((c) => String(c.close)),
+          candles.map((c) => String(c.volume)),
+        ]
       );
     }
     r = await read();
