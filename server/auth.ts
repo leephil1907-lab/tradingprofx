@@ -2,7 +2,7 @@ import type { FastifyRequest, FastifyReply } from "fastify";
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
 import { pool } from "./db.js";
-const secret=()=>new TextEncoder().encode(process.env.JWT_SECRET || "development-only-change-this-secret-before-deploying");
+const secret=()=>{if(!process.env.JWT_SECRET&&process.env.NODE_ENV==="production")throw new Error("JWT_SECRET is required in production");return new TextEncoder().encode(process.env.JWT_SECRET || "development-only-change-this-secret-before-deploying");};
 export async function hashPassword(value:string){return bcrypt.hash(value,12);}
 export async function verifyPassword(value:string,hash:string){return bcrypt.compare(value,hash);}
 export async function issueToken(user:{id:string;email:string;role:string}) {
