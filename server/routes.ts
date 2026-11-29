@@ -152,6 +152,19 @@ export async function routes(app: FastifyInstance) {
     );
     return r.rows;
   });
+  app.post("/v1/admin/prop/evaluations/:id/verify-payment", { preHandler: requireAdmin }, async (req, reply) => {
+    const admin = (req as any).user;
+    const p = z.object({ providerReference: z.string().trim().min(6).max(160) }).safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "A valid external payment reference is required" });
+    const r = await pool.query(
+      "UPDATE prop_evaluations SET payment_status='paid',payment_reference=$1,updated_at=now() WHERE id=$2 AND status='awaiting_payment' AND payment_status IN ('unpaid','pending') RETURNING id,user_id",
+      [p.data.providerReference, (req.params as any).id]
+    );
+    if (!r.rowCount) return reply.code(409).send({ error: "Challenge is not awaiting payment verification, or the reference is already used" });
+    await recordAudit(admin.id, "prop.payment.manually_verified", "prop_evaluation", r.rows[0].id, { providerReference: p.data.providerReference });
+    await notifyUser(r.rows[0].user_id, "Challenge payment verified", "Your challenge payment has been verified. The evaluation is awaiting account activation.");
+    return { id: r.rows[0].id, paymentStatus: "paid" };
+  });
   app.post("/v1/admin/prop/evaluations/:id/activate", { preHandler: requireAdmin }, async (req, reply) => {
     const admin = (req as any).user;
     const result = await transaction(async (c) => {
