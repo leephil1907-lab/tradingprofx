@@ -18,3 +18,4 @@ jobs:
       - run: npm run build
       - run: npm run build:api
       - run: npm run test:engine
+      - run: node --check admin-console/app.js

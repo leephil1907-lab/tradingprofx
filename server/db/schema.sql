@@ -151,6 +151,7 @@ ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS provider_ref TEXT;
 ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS method_details TEXT;
 CREATE INDEX IF NOT EXISTS orders_status_idx ON orders(status) WHERE status='pending';
 CREATE INDEX IF NOT EXISTS funding_status_idx ON funding_requests(status,created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS funding_provider_ref_unique_idx ON funding_requests(provider_ref) WHERE provider_ref IS NOT NULL;
 
 -- Email notification outbox (SMTP when configured; otherwise messages are logged here)
 CREATE TABLE IF NOT EXISTS email_outbox (
@@ -213,3 +214,11 @@ CREATE TABLE IF NOT EXISTS prop_evaluations (
 );
 CREATE INDEX IF NOT EXISTS prop_evaluations_user_idx ON prop_evaluations(user_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS prop_evaluations_status_idx ON prop_evaluations(status,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS prop_risk_state (
+ evaluation_id UUID PRIMARY KEY REFERENCES prop_evaluations(id) ON DELETE CASCADE,
+ daily_start_date DATE NOT NULL,
+ daily_start_equity NUMERIC(20,8) NOT NULL,
+ last_equity NUMERIC(20,8) NOT NULL,
+ last_checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

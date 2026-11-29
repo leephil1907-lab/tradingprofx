@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { pool } from "./db.js";
 import { closeDemoPosition, fillPendingOrders } from "./engine/trading.js";
+import { evaluatePropAccounts } from "./engine/prop-risk.js";
 
 export const marketBus = new EventEmitter();
 
@@ -236,6 +237,7 @@ async function poll() {
       await triggerProtectiveOrders(row.instrument, Number(row.bid), Number(row.ask));
     }
     await fillPendingOrders();
+    await evaluatePropAccounts();
   } catch (error) {
     console.error("Market poll error", error instanceof Error ? error.message : error);
   } finally {

@@ -7,6 +7,7 @@ import { pool, transaction } from "./db.js";
 import { hashPassword, issueToken, recordAudit, requireAdmin, requireAuth, verifyPassword } from "./auth.js";
 import { accountSnapshot, cancelDemoOrder, closeDemoPosition, modifyPositionProtection, notifyUser, placeDemoOrder } from "./engine/trading.js";
 import { runSmaBacktest } from "./engine/backtest.js";
+import { evaluatePropAccounts } from "./engine/prop-risk.js";
 import { getCandles, getQuotes, marketStatus } from "./market-data.js";
 import { emailStatus, sendEmail } from "./mailer.js";
 
@@ -30,13 +31,15 @@ const orderSchema = z.object({
 const UPLOADS_DIR = path.resolve(process.cwd(), "server", "uploads");
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-const PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || "tpfx-demo-payment-webhook-secret";
+const PAYMENT_WEBHOOK_SECRET = process.env.PAYMENT_WEBHOOK_SECRET || (process.env.NODE_ENV === "production" ? "" : "local-development-only-payment-secret");
 function providerSignature(ref: string) {
+  if (!PAYMENT_WEBHOOK_SECRET) throw new Error("PAYMENT_WEBHOOK_SECRET is required before payment confirmation can be enabled");
   return crypto.createHmac("sha256", PAYMENT_WEBHOOK_SECRET).update(ref).digest("hex");
 }
 
 /** Credits a pending deposit after verifying the provider signature (same path used by real PSP webhooks). */
 async function confirmDeposit(providerRef: string, signature: string): Promise<{ ok: boolean; error?: string }> {
+  if (!PAYMENT_WEBHOOK_SECRET) return { ok: false, error: "Payment webhook is not configured" };
   const expected = providerSignature(providerRef);
   if (signature.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
     return { ok: false, error: "Invalid provider signature" };
@@ -186,6 +189,10 @@ export async function routes(app: FastifyInstance) {
         [a.rows[0].id, item.initial_balance, item.id, "prop-seed:"+item.id, JSON.stringify({ simulatedCapital: true })]
       );
       await c.query(
+        "INSERT INTO prop_risk_state(evaluation_id,daily_start_date,daily_start_equity,last_equity) VALUES($1,CURRENT_DATE,$2,$2)",
+        [item.id, item.initial_balance]
+      );
+      await c.query(
         "UPDATE prop_evaluations SET account_id=$1,status='active',payment_status='paid',start_at=now(),end_at=now()+($2::text||' days')::interval,updated_at=now() WHERE id=$3",
         [a.rows[0].id, item.rules_snapshot.maxDurationDays || 30, item.id]
       );
@@ -332,6 +339,7 @@ export async function routes(app: FastifyInstance) {
     const key = req.headers["idempotency-key"];
     if (typeof key !== "string" || key.length < 8 || key.length > 128) return reply.code(400).send({ error: "A valid Idempotency-Key header is required" });
     try {
+      await evaluatePropAccounts();
       return await placeDemoOrder({ ...p.data, userId: u.id, idempotencyKey: key });
     } catch (e) {
       return reply.code(422).send({ error: e instanceof Error ? e.message : "Order rejected" });
@@ -410,6 +418,11 @@ export async function routes(app: FastifyInstance) {
   });
   app.post("/v1/funding/deposits/checkout", { preHandler: requireAuth }, async (req, reply) => {
     const u = (req as any).user;
+    // The built-in checkout simulator must never credit balances in production.
+    // A real PSP adapter must create the checkout session and verify its signed webhook.
+    if (process.env.NODE_ENV === "production" || process.env.ENABLE_DEMO_PAYMENTS !== "true") {
+      return reply.code(503).send({ error: "Deposits are temporarily unavailable until a live payment provider is configured. No funds have been charged." });
+    }
     const p = z.object({
       accountId: z.string().uuid(),
       amount: z.string().regex(/^\d+(\.\d{1,2})?$/),
@@ -427,11 +440,11 @@ export async function routes(app: FastifyInstance) {
       [u.id, p.data.accountId, p.data.amount, p.data.method, ref]
     );
     await recordAudit(u.id, "payment.checkout.created", "funding_request", r.rows[0].id, { amount: p.data.amount, method: p.data.method, ref });
-    // Demo payment provider: confirms through the same signature-verified webhook path after a short delay.
+    // Local-only simulator for development. Production is blocked above.
     setTimeout(() => {
       void confirmDeposit(ref, providerSignature(ref)).catch((error) => app.log.error(error));
     }, 4000);
-    return reply.code(201).send({ ...r.rows[0], note: "Demo payment provider will confirm this transaction in a few seconds via the verified webhook path." });
+    return reply.code(201).send({ ...r.rows[0], note: "Development payment simulation is enabled. This is not a real charge." });
   });
   app.post("/v1/payments/webhook", async (req, reply) => {
     const p = z.object({ ref: z.string().min(4), signature: z.string().min(10) }).safeParse(req.body);
@@ -659,7 +672,11 @@ export async function routes(app: FastifyInstance) {
   });
   app.post("/v1/admin/funding/requests/:id/review", { preHandler: requireAdmin }, async (req, reply) => {
     const admin = (req as any).user;
-    const p = z.object({ decision: z.enum(["approved", "rejected"]), note: z.string().max(500).optional() }).safeParse(req.body);
+    const p = z.object({
+      decision: z.enum(["approved", "rejected"]),
+      note: z.string().max(500).optional(),
+      providerReference: z.string().trim().min(6).max(160).optional(),
+    }).safeParse(req.body);
     if (!p.success) return reply.code(400).send({ error: "Invalid decision" });
     try {
       return await transaction(async (tx) => {
@@ -668,6 +685,9 @@ export async function routes(app: FastifyInstance) {
         const item = f.rows[0];
         if (p.data.decision === "approved") {
           if (item.direction === "deposit") {
+            if (!p.data.providerReference) throw new Error("An external payment transaction reference is required before approving a deposit");
+            const duplicate = await tx.query("SELECT id FROM funding_requests WHERE provider_ref=$1 AND id<>$2", [p.data.providerReference, item.id]);
+            if (duplicate.rowCount) throw new Error("This payment reference has already been used");
             await tx.query(
               "INSERT INTO ledger_entries(account_id,entry_type,amount,currency,reference_type,reference_id,idempotency_key,metadata) VALUES($1,'deposit',$2,$3,'funding_request',$4,$5,'{}')",
               [item.account_id, item.amount, item.currency, item.id, "funding:" + item.id]
@@ -681,11 +701,11 @@ export async function routes(app: FastifyInstance) {
             );
           }
         }
-        const updated = await tx.query("UPDATE funding_requests SET status=$1,reviewed_by=$2,reviewed_at=now(),reference=COALESCE($4,reference) WHERE id=$3 RETURNING *", [
-          p.data.decision, admin.id, item.id, p.data.note || null,
+        const updated = await tx.query("UPDATE funding_requests SET status=$1,reviewed_by=$2,reviewed_at=now(),reference=COALESCE($4,reference),provider_ref=COALESCE($5,provider_ref) WHERE id=$3 RETURNING *", [
+          p.data.decision, admin.id, item.id, p.data.note || null, p.data.providerReference || null,
         ]);
         await tx.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,$2,'funding_request',$3,$4)", [
-          admin.id, "funding." + p.data.decision, item.id, JSON.stringify({ amount: item.amount, direction: item.direction, note: p.data.note || null }),
+          admin.id, "funding." + p.data.decision, item.id, JSON.stringify({ amount: item.amount, direction: item.direction, note: p.data.note || null, providerReference: p.data.providerReference || null }),
         ]);
         await tx.query("INSERT INTO notifications(user_id,title,body) VALUES($1,$2,$3)", [
           item.user_id, "Funding request reviewed", `Your ${item.direction} request of $${Number(item.amount).toFixed(2)} has been ${p.data.decision}.`,

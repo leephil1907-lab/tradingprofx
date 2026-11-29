@@ -119,7 +119,6 @@ export default function App() {
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/app" replace />} />
               </Route>
-     </Route>
             </Routes>
           </motion.div>
         </AnimatePresence>

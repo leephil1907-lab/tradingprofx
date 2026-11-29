@@ -37,11 +37,15 @@ services:
         value: "60000"
       - key: PAPER_SPREAD_BPS
         value: "1.5"
+      - key: PROP_RISK_ENGINE_ENABLED
+        value: "false"
       - key: TRUST_PROXY
         value: "true"
       # Payment provider webhook signing secret (demo provider uses the default).
       - key: PAYMENT_WEBHOOK_SECRET
         sync: false
+      - key: ENABLE_DEMO_PAYMENTS
+        value: "false"
       # Optional SMTP for real email delivery. Without these, every email is still
       # recorded in the admin Email outbox (status "logged").
       - key: SMTP_HOST
@@ -56,3 +60,28 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
+
+  # Separate static deployment for the private operations console.
+  # Attach admin.tradingprofx.com to this service in Render after creation.
+  - type: web
+    name: tradingprofx-admin
+    runtime: static
+    rootDir: admin-console
+    buildCommand: ""
+    staticPublishPath: .
+    headers:
+      - path: /*
+        name: X-Robots-Tag
+        value: noindex, nofollow, noarchive
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src https:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
