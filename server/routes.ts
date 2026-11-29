@@ -672,7 +672,11 @@ export async function routes(app: FastifyInstance) {
   });
   app.post("/v1/admin/funding/requests/:id/review", { preHandler: requireAdmin }, async (req, reply) => {
     const admin = (req as any).user;
-    const p = z.object({ decision: z.enum(["approved", "rejected"]), note: z.string().max(500).optional() }).safeParse(req.body);
+    const p = z.object({
+      decision: z.enum(["approved", "rejected"]),
+      note: z.string().max(500).optional(),
+      providerReference: z.string().trim().min(6).max(160).optional(),
+    }).safeParse(req.body);
     if (!p.success) return reply.code(400).send({ error: "Invalid decision" });
     try {
       return await transaction(async (tx) => {
@@ -681,6 +685,9 @@ export async function routes(app: FastifyInstance) {
         const item = f.rows[0];
         if (p.data.decision === "approved") {
           if (item.direction === "deposit") {
+            if (!p.data.providerReference) throw new Error("An external payment transaction reference is required before approving a deposit");
+            const duplicate = await tx.query("SELECT id FROM funding_requests WHERE provider_ref=$1 AND id<>$2", [p.data.providerReference, item.id]);
+            if (duplicate.rowCount) throw new Error("This payment reference has already been used");
             await tx.query(
               "INSERT INTO ledger_entries(account_id,entry_type,amount,currency,reference_type,reference_id,idempotency_key,metadata) VALUES($1,'deposit',$2,$3,'funding_request',$4,$5,'{}')",
               [item.account_id, item.amount, item.currency, item.id, "funding:" + item.id]
@@ -694,11 +701,11 @@ export async function routes(app: FastifyInstance) {
             );
           }
         }
-        const updated = await tx.query("UPDATE funding_requests SET status=$1,reviewed_by=$2,reviewed_at=now(),reference=COALESCE($4,reference) WHERE id=$3 RETURNING *", [
-          p.data.decision, admin.id, item.id, p.data.note || null,
+        const updated = await tx.query("UPDATE funding_requests SET status=$1,reviewed_by=$2,reviewed_at=now(),reference=COALESCE($4,reference),provider_ref=COALESCE($5,provider_ref) WHERE id=$3 RETURNING *", [
+          p.data.decision, admin.id, item.id, p.data.note || null, p.data.providerReference || null,
         ]);
         await tx.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,$2,'funding_request',$3,$4)", [
-          admin.id, "funding." + p.data.decision, item.id, JSON.stringify({ amount: item.amount, direction: item.direction, note: p.data.note || null }),
+          admin.id, "funding." + p.data.decision, item.id, JSON.stringify({ amount: item.amount, direction: item.direction, note: p.data.note || null, providerReference: p.data.providerReference || null }),
         ]);
         await tx.query("INSERT INTO notifications(user_id,title,body) VALUES($1,$2,$3)", [
           item.user_id, "Funding request reviewed", `Your ${item.direction} request of $${Number(item.amount).toFixed(2)} has been ${p.data.decision}.`,
