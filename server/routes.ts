@@ -8,7 +8,7 @@ import { getCandles, getQuotes, marketStatus } from "./market-data.js";
 const registerSchema=z.object({email:z.string().email().max(254),password:z.string().min(10).max(128),displayName:z.string().trim().min(2).max(80)});
 const orderSchema=z.object({accountId:z.string().uuid(),symbol:z.string().regex(/^[A-Z0-9]{3,12}$/),side:z.enum(["buy","sell"]),quantity:z.string().regex(/^\d+(\.\d{1,8})?$/),stopLoss:z.string().optional(),takeProfit:z.string().optional()});
 export async function routes(app:FastifyInstance){
- app.get("/health",async()=>({ok:true,service:"tradingprofx-api",time:new Date().toISOString()}));
+ app.get("/health",async()=>({ok:true,service:"tradingprofx-api",time:new Date().toISOString()}));\n app.get("/ready",async(_req,reply)=>{try{await pool.query("SELECT 1");return {ready:true,database:"connected",marketData:marketStatus()};}catch{return reply.code(503).send({ready:false,database:"unavailable"});}});
  app.get("/v1/market/status",async()=>marketStatus());
  app.get("/v1/market/instruments",async()=>{const r=await pool.query("SELECT symbol,name,asset_class,price_precision,quantity_precision FROM instruments WHERE enabled=true ORDER BY symbol");return r.rows;});
  app.get("/v1/market/quotes",async()=>({provider:marketStatus(),quotes:await getQuotes()}));
