@@ -466,7 +466,6 @@ export function GlobalFooter() {
           <Link to="/platforms">Platform overview</Link>
           <Link to="/tools">Calculators</Link>
           <Link to="/status">System status</Link>
-          <Link to="/admin">Admin panel</Link>
         </div>
         <div className="g-col-5">
           <h4>Company</h4>
@@ -653,12 +652,6 @@ export function PortalLayout() {
               <span>{item.label}</span>
             </NavLink>
           ))}
-          {user.role === "admin" ? (
-            <NavLink to="/admin" className="nav-item" style={{ textDecoration: "none" }}>
-              <ShieldCheck size={17} />
-              <span>Admin panel</span>
-            </NavLink>
-          ) : null}
         </nav>
         <div className="sidebar-divider" />
         <div className="workspace-label">ACCOUNT</div>
