@@ -1,11 +1,72 @@
-import {useEffect,useState} from "react";
-import {API_BASE,api,type Quote} from "../api";
-export function useMarketData(){
- const [quotes,setQuotes]=useState<Quote[]>([]);const [status,setStatus]=useState("Connecting");
- useEffect(()=>{let alive=true;let socket:WebSocket|undefined;let retry:number|undefined;
- const load=async()=>{try{const data=await api<{provider:{connected:boolean;message:string};quotes:Quote[]}>("/v1/market/quotes");if(!alive)return;setQuotes(data.quotes);setStatus(data.provider.connected?"Live provider connected":"Market data disconnected");}catch{if(alive)setStatus("API unavailable");}};
- void load();const connect=()=>{const base=API_BASE||window.location.origin;const url=base.replace(/^http/,"ws")+"/v1/market/stream";socket=new WebSocket(url);socket.onmessage=e=>{try{const msg=JSON.parse(e.data);if(msg.type==="quote"){setQuotes(old=>[msg.data,...old.filter(q=>q.symbol!==msg.data.symbol)]);setStatus("Live provider connected");}}catch{}};socket.onopen=()=>{};socket.onclose=()=>{if(alive)retry=window.setTimeout(connect,4000);};socket.onerror=()=>socket?.close();};
- connect();const refresh=window.setInterval(load,30000);return()=>{alive=false;window.clearInterval(refresh);if(retry)window.clearTimeout(retry);socket?.close();};
- },[]);
- return {quotes,status};
+import { useEffect, useState } from "react";
+import { API_BASE, api, type MarketStatus, type Quote } from "../api";
+
+let cache: Quote[] = [];
+let statusCache: MarketStatus | null = null;
+const listeners = new Set<() => void>();
+let started = false;
+let socket: WebSocket | undefined;
+let retry: number | undefined;
+
+function emit() {
+  for (const l of listeners) l();
+}
+
+function connectSocket() {
+  const base = API_BASE || window.location.origin;
+  const url = base.replace(/^http/, "ws") + "/v1/market/stream";
+  try {
+    socket = new WebSocket(url);
+    socket.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        if (msg.type === "quote") {
+          cache = [msg.data, ...cache.filter((q) => q.symbol !== msg.data.symbol)];
+          emit();
+        }
+      } catch {
+        /* ignore malformed frames */
+      }
+    };
+    socket.onclose = () => {
+      if (retry) window.clearTimeout(retry);
+      retry = window.setTimeout(connectSocket, 4000);
+    };
+    socket.onerror = () => socket?.close();
+  } catch {
+    /* ignore */
+  }
+}
+
+async function load() {
+  try {
+    const data = await api<{ provider: MarketStatus; quotes: Quote[] }>("/v1/market/quotes");
+    cache = data.quotes;
+    statusCache = data.provider;
+    emit();
+  } catch {
+    statusCache = null;
+    emit();
+  }
+}
+
+function start() {
+  if (started) return;
+  started = true;
+  void load();
+  connectSocket();
+  window.setInterval(load, 30000);
+}
+
+export function useMarketData() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    start();
+    const listener = () => force((n) => n + 1);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }, []);
+  return { quotes: cache, status: statusCache, connected: Boolean(statusCache?.connected) };
 }

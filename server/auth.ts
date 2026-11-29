@@ -12,7 +12,13 @@ export async function issueToken(user:{id:string;email:string;role:string}) {
 export async function requireAuth(req:FastifyRequest,reply:FastifyReply){
  const header=req.headers.authorization;
  if(!header?.startsWith("Bearer ")){reply.code(401).send({error:"Authentication required"});return;}
- try{const {payload}=await jwtVerify(header.slice(7),secret());(req as any).user={id:payload.sub,email:payload.email,role:payload.role};}
+ try{
+  const {payload}=await jwtVerify(header.slice(7),secret());
+  const account=await pool.query("SELECT status FROM users WHERE id=$1",[payload.sub]);
+  if(!account.rowCount){reply.code(401).send({error:"Invalid or expired session"});return;}
+  if(account.rows[0].status==="suspended"){reply.code(403).send({error:"Account suspended. Contact support."});return;}
+  (req as any).user={id:payload.sub,email:payload.email,role:payload.role};
+ }
  catch{reply.code(401).send({error:"Invalid or expired session"});}
 }
 export async function requireAdmin(req:FastifyRequest,reply:FastifyReply){

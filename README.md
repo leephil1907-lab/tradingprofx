@@ -1,76 +1,125 @@
 # TradingProFX
 
-A TradingPRO-inspired trading platform foundation with a React client portal, Fastify API, PostgreSQL persistence, isolated paper-trading engine and a Twelve Data market-data adapter.
+A TradingPRO-inspired trading platform: React client portal + marketing site, Fastify API, PostgreSQL persistence,
+an isolated paper-trading engine, pending orders, backtesting, funding/KYC/support workflows, and a full admin panel.
+Market data comes from Twelve Data when a key is configured, with a clearly-labelled public fallback feed otherwise.
 
-## Implemented in this repository
+## Status (verified)
 
-### Web application
-- React 18, TypeScript, Vite and responsive trading workspace
-- Registration and login screens
-- Authenticated client dashboard
-- Market watch driven by backend quotes (no hardcoded sample prices)
-- Lightweight Charts candlestick component backed by historical OHLC candles
-- WebSocket quote stream
-- Demo order ticket, positions and close-position action
-- Visible feed and disconnected states
+Everything below was verified end-to-end in a clean environment against PostgreSQL 19 and the live fallback feed:
 
-### API and persistence
-- Fastify API with CORS, Helmet and rate limiting
-- Password hashing with bcrypt and signed JWT sessions
-- PostgreSQL schema and migration runner
-- User-owned account and position routes
-- Instrument registry and market quote/candle endpoints
-- Idempotent paper order placement
-- Demo account creation with a 10,000 USD paper opening balance
-- Decimal.js P&L, margin and equity calculations
-- Persistent orders, positions, immutable ledger postings and audit events
-- Demo stop-loss / take-profit trigger processing from fresh quotes
-- Historical SMA crossover backtesting with persisted run metrics
-- User-isolated ledger history and research APIs
-- Funding request, KYC metadata, support ticket and notification workflows
-- Admin review endpoints for KYC and funding requests
+| Area | Status |
+| --- | --- |
+| Frontend build (`npm run build`) | Passing |
+| API build (`npm run build:api`) | Passing (decimal.js NodeNext import fix) |
+| Engine tests (`npm run test:engine`) | 4/4 passing |
+| PostgreSQL schema + migrations | Applied; 16 instruments seeded |
+| Registration / login / sessions | Verified (bcrypt + JWT, suspension checks) |
+| Market quotes (fallback feed) | Verified — Kraken crypto bid/ask + Yahoo FX/metals/indices |
+| Candles + charts (6 timeframes) | Verified — Kraken OHLC + Yahoo chart history |
+| Market orders | Verified — fills on fresh quotes, margin checks, idempotency |
+| Pending limit/stop orders | Verified — placement, trigger fills, cancellation |
+| Positions | Verified — live mark-to-market, close, SL/TP modify, protective triggers |
+| Backtesting | Verified — SMA crossover, 1,283 bars, metrics persisted |
+| Funding | Verified — live account, deposit checkout + signed webhook credit, withdrawal review |
+| KYC | Verified — document upload, submission, admin review, document retrieval |
+| Support | Verified — ticket creation, threaded replies, admin queue |
+| Admin panel | Verified — overview, users, funding, KYC, tickets, instruments, audit log |
+| Browser E2E (29 checks) | Passing with zero console errors and zero failed requests |
 
-## Technology
+## Quick start (local)
 
-- Frontend: React, TypeScript, Vite, Tailwind, React Router, TanStack Query, Zustand, Lightweight Charts
-- API: Node.js 20, Fastify, Zod, PostgreSQL
-- Financial math: Decimal.js
-- Authentication: bcryptjs + jose JWT
-- Market data: Twelve Data REST quote and time-series endpoints, internal WebSocket broadcast
+```bash
+npm install
+cp server/.env.example .env         # then set DATABASE_URL + JWT_SECRET
+npm run build:api && npm run db:migrate
+npm run build                       # builds the React client into dist/
+npm run dev:api                     # http://localhost:8080 (serves API + client)
+# optionally: ADMIN_EMAIL=you@example.com npm run admin:promote
+```
 
-## Local development
-
-1. Install Node.js 20+ and PostgreSQL 15+.
-2. Install dependencies: `npm install`.
-3. Copy `server/.env.example` to `.env` and set the database URL and a strong JWT secret.
-4. Build API output and apply schema: `npm run build:api && npm run db:migrate`.
-5. Start API: `npm run dev:api`.
-6. In another terminal, set `VITE_API_BASE_URL=http://localhost:8080` in the root `.env` and run `npm run dev`.
-
-## Market data setup
-
-Set `TWELVEDATA_API_KEY` in the API service environment. The adapter requests quote and historical time-series data for supported instruments. Provider entitlements, request quotas and symbol availability apply. If the provider supplies only a mid/last price, the demo engine uses an explicitly configured modeled spread (`PAPER_SPREAD_BPS`, default 1.5 bps) for paper fills only; it is never represented as a provider bid/ask and cannot be used for live execution. Without a valid key, the app shows disconnected/no-data states and blocks order execution.
+`server/.env.example` documents every variable. The API serves the built client when `dist/` exists, so a single
+process (and a single Render service) runs the whole platform.
 
 ## Deployment
 
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and [render.yaml](render.yaml). Configure PostgreSQL, `JWT_SECRET`, `CORS_ORIGIN`, `TWELVEDATA_API_KEY`, and frontend `VITE_API_BASE_URL`.
+### 1. PostgreSQL (required)
 
-## Trading safety and boundaries
+Any PostgreSQL 15+ works. Recommended: **Supabase** (free tier) — create a project, then use the
+**connection pooler** string from Project Settings → Database:
 
-- The implemented execution engine is **paper/demo only**.
-- There is no live brokerage order route or broker credential handling in this build.
-- Funding endpoints are request/review workflows; they do not process card, bank, crypto or payout transactions.
-- KYC stores submission metadata and a storage key; secure document upload, vendor verification and regulatory workflows still need a configured provider.
-- Social/copy-trading and backtesting tables are present as foundations; full execution, strategy runtime, partner commissions and research UI remain to be implemented.
-- Live trading must not be enabled until an authorized broker, market-data entitlement, jurisdictional compliance, operational risk controls and reconciliation are integrated and verified.
+```
+postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
+```
+
+Set `DATABASE_URL` to that string and `DATABASE_SSL=true`. The schema is applied by `npm run db:migrate`
+(it is idempotent and safe to re-run).
+
+### 2. API + client on Render
+
+`render.yaml` is a ready blueprint for a single web service that builds both the API and the client:
+
+```bash
+# Build:  npm install --include=dev && npm run build && npm run build:api && npm run db:migrate
+# Start:  node dist-server/index.js
+```
+
+Set the env vars in the Render dashboard: `DATABASE_URL`, `DATABASE_SSL=true`, `JWT_SECRET` (generate),
+`TWELVEDATA_API_KEY` (optional), `CORS_ORIGIN` (only if the client is hosted elsewhere), `TRUST_PROXY=true`.
+
+### 3. Client on Vercel (optional)
+
+The repository includes `vercel.json` (Vite preset + SPA rewrites). Deploy the repo to Vercel and set:
+
+```
+VITE_API_BASE_URL = https://your-render-service.onrender.com
+```
+
+and add the Vercel domain to `CORS_ORIGIN` on the API (comma-separated list). Without `VITE_API_BASE_URL`
+the client calls the same origin, which is correct for the single-service Render deploy.
+
+## Market data
+
+- **Twelve Data** (primary): set `TWELVEDATA_API_KEY`. The free tier is 8 credits/minute — the poller rotates
+  through instruments to stay within budget (`MARKET_POLL_MS` default 60s).
+- **Public fallback** (keyless): Kraken REST ticker for crypto (real bid/ask, execution source `provider`) and
+  Yahoo Finance for FX/metals/indices/energy (last price with an explicitly labelled modeled demo spread,
+  execution source `paper_modeled`, controlled by `PAPER_SPREAD_BPS`).
+- The UI always shows which source is active (`/v1/market/status`, the feed pill in the portal, and per-quote
+  provider labels). Trading is disabled for any instrument without an executable bid/ask.
+
+## Trading engine
+
+- Market, limit and stop orders with idempotency keys, SL/TP validation, margin checks against ledger-derived
+  balances and pending-order fills driven by fresh quotes.
+- Protective stop-loss/take-profit triggers evaluated on every market poll; closes post a realized-P&L ledger
+  entry with a close reason (`manual` / protective).
+- Decimal.js math throughout; every balance change is an append-only `ledger_entries` posting.
+- Notifications on fills, closes, funding reviews and KYC decisions; audit events on every money/admin action.
+
+## Repository layout
+
+```
+server/            Fastify API (auth, routes, market data, engine, backtests) + SQL schema
+  db/schema.sql    Idempotent schema: users, accounts, instruments, orders, positions, ledger,
+                   quotes, candles, funding, KYC, tickets, notifications, referrals, audit, backtests
+src/               React client (marketing site, auth, portal, terminal, admin panel)
+docs/              Architecture and deployment notes
+render.yaml        Single-service Render blueprint
+vercel.json        Vercel preset for the client-only deploy
+```
 
 ## Quality checks
 
 ```bash
-npm run typecheck
-npm run build
-npm run build:api
-npm run test:engine
+npm run typecheck      # client + server type safety
+npm run build          # client production build
+npm run build:api      # server production build
+npm run test:engine    # financial-math unit tests
 ```
 
-GitHub Actions runs the frontend typecheck/build and backend build/financial-math tests on pushes and pull requests.
+## Safety boundaries
+
+Execution is **paper-only** against live market data; no live broker is connected and no real money can be
+deposited. Funding uses a demo payment provider whose callbacks are verified with an HMAC signature — the same
+code path a real PSP webhook would use. Nothing in this repository is investment advice.

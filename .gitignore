@@ -6,3 +6,7 @@ dist
 .DS_Store
 *.log
 coverage
+dist-server
+tsconfig.tsbuildinfo
+server/uploads
+e2e-shots

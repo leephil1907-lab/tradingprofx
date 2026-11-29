@@ -1,11 +1,14 @@
-import Decimal from "decimal.js";
+import { Decimal } from "decimal.js";
 import { pool } from "../db.js";
+import { getCandles } from "../market-data.js";
 type Bar={time:number;close:string};
 export async function runSmaBacktest(input:{userId:string;symbol:string;timeframe:string;from:string;to:string;fast:number;slow:number;feeBps:number}){
  if(input.fast<2||input.slow<=input.fast||input.slow>200)throw new Error("Invalid moving-average periods");
  if(new Date(input.from)>=new Date(input.to))throw new Error("Backtest start must be before end");
+ // Ensure the local candle cache is populated from the active provider before querying the window.
+ await getCandles(input.symbol,input.timeframe,1000);
  const data=await pool.query("SELECT extract(epoch from open_time)::double precision AS time,close::text FROM market_candles WHERE instrument=$1 AND timeframe=$2 AND open_time BETWEEN $3 AND $4 ORDER BY open_time",[input.symbol,input.timeframe,input.from,input.to]);
- const bars:Bar[]=data.rows;if(bars.length<input.slow+2)throw new Error("Not enough historical candles for the selected period");
+ const bars:Bar[]=data.rows;if(bars.length<input.slow+2)throw new Error(`Not enough historical candles for the selected period (found ${bars.length}, need at least ${input.slow+2}). Widen the date range or choose a shorter timeframe.`);
  const closes=bars.map(b=>new Decimal(b.close));let cash=new Decimal(1),entry:Decimal|null=null,peak=new Decimal(1),maxDrawdown=new Decimal(0),wins=0,losses=0,grossWin=new Decimal(0),grossLoss=new Decimal(0),trades=0;
  const fee=new Decimal(input.feeBps).div(10000);
  for(let i=input.slow;i<closes.length;i++){

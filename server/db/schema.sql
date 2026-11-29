@@ -3,8 +3,12 @@ CREATE TABLE IF NOT EXISTS users (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), email TEXT NOT NULL UNIQUE,
  password_hash TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
  role TEXT NOT NULL DEFAULT 'client' CHECK(role IN ('client','admin','support','risk')),
+ status TEXT NOT NULL DEFAULT 'active',
+ referred_by TEXT,
  email_verified_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by TEXT;
 CREATE TABLE IF NOT EXISTS trading_accounts (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id),
  account_type TEXT NOT NULL CHECK(account_type IN ('demo','live')),
@@ -23,9 +27,25 @@ INSERT INTO instruments(symbol,name,asset_class,base_currency,quote_currency,pri
  ('EURUSD','Euro / US Dollar','forex','EUR','USD',5,2,100000,0.01),
  ('GBPUSD','British Pound / US Dollar','forex','GBP','USD',5,2,100000,0.01),
  ('USDJPY','US Dollar / Japanese Yen','forex','USD','JPY',3,2,100000,0.01),
+ ('USDCHF','US Dollar / Swiss Franc','forex','USD','CHF',5,2,100000,0.01),
+ ('USDCAD','US Dollar / Canadian Dollar','forex','USD','CAD',5,2,100000,0.01),
+ ('AUDUSD','Australian Dollar / US Dollar','forex','AUD','USD',5,2,100000,0.01),
+ ('EURGBP','Euro / British Pound','forex','EUR','GBP',5,2,100000,0.01),
  ('XAUUSD','Gold / US Dollar','metal','XAU','USD',2,2,100,0.02),
- ('BTCUSD','Bitcoin / US Dollar','crypto','BTC','USD',2,6,1,0.25)
+ ('XAGUSD','Silver / US Dollar','metal','XAG','USD',3,2,5000,0.02),
+ ('USOIL','Crude Oil WTI / US Dollar','energy','WTI','USD',2,2,1000,0.05),
+ ('BTCUSD','Bitcoin / US Dollar','crypto','BTC','USD',2,6,1,0.10),
+ ('ETHUSD','Ethereum / US Dollar','crypto','ETH','USD',2,6,1,0.10),
+ ('SOLUSD','Solana / US Dollar','crypto','SOL','USD',2,6,1,0.10),
+ ('US500','S&P 500 Index','index','USD','USD',2,2,1,0.02),
+ ('NAS100','Nasdaq 100 Index','index','USD','USD',2,2,1,0.02),
+ ('GER40','DAX 40 Index','index','EUR','EUR',2,2,1,0.02)
 ON CONFLICT(symbol) DO NOTHING;
+ALTER TABLE positions ADD COLUMN IF NOT EXISTS close_reason TEXT;
+ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS provider_ref TEXT;
+ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS method_details TEXT;
+CREATE INDEX IF NOT EXISTS orders_status_idx ON orders(status) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS funding_status_idx ON funding_requests(status,created_at DESC);
 CREATE TABLE IF NOT EXISTS ledger_entries (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), account_id UUID NOT NULL REFERENCES trading_accounts(id),
  entry_type TEXT NOT NULL, amount NUMERIC(28,10) NOT NULL, currency CHAR(3) NOT NULL,

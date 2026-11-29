@@ -1,4 +1,4 @@
-import Decimal from "decimal.js";
+import { Decimal } from "decimal.js";
 Decimal.set({precision:32,rounding:Decimal.ROUND_HALF_UP});
 export const D=(v:Decimal.Value)=>new Decimal(v);
 export function unrealizedPnl(side:"buy"|"sell",entry:Decimal.Value,mark:Decimal.Value,quantity:Decimal.Value,contractSize:Decimal.Value){

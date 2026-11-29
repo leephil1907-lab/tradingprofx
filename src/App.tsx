@@ -1,36 +1,102 @@
-import {useEffect,useMemo,useState} from "react";
-import type {FormEvent} from "react";
-import {Activity,ArrowDownLeft,ArrowUpRight,Bell,CandlestickChart,ChevronDown,CircleHelp,Command,CreditCard,Gauge,LayoutDashboard,LogOut,Menu,Search,Settings2,ShieldCheck,Wallet,X,RefreshCw} from "lucide-react";
-import MarketChart from "./components/MarketChart";
-import {api} from "./api";
-import {useMarketData} from "./hooks/useMarketData";
+import { useEffect } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useAuth } from "./lib/store";
+import { AdminLayout, MarketingShell, PortalLayout } from "./components/Layout";
+import { Spinner, Toasts } from "./components/UI";
+import { LandingPage, MarketsPage, AccountsPage, PlatformsPage, EducationPage, AboutPage, LegalPage, ContactPage } from "./pages/Marketing";
+import { LoginPage, RegisterPage } from "./pages/Auth";
+import OverviewPage from "./pages/portal/Overview";
+import TerminalPage from "./pages/portal/Terminal";
+import { OrdersPage, HistoryPage } from "./pages/portal/Orders";
+import BacktestsPage from "./pages/portal/Backtests";
+import FundingPage from "./pages/portal/Funding";
+import { KycPage, SettingsPage } from "./pages/portal/Account";
+import SupportPage from "./pages/portal/Support";
+import { AdminOverview, AdminUsers, AdminUserDetail, AdminFunding, AdminKyc, AdminTickets, AdminInstruments, AdminAudit } from "./pages/admin/AdminPages";
 
-type Account={id:string;account_type:string;currency:string;leverage:number};
-type Position={id:string;instrument:string;side:string;quantity:string;entry_price:string;status:string};
-const nav=[{label:"Overview",icon:LayoutDashboard},{label:"Markets",icon:Activity},{label:"Trading terminal",icon:CandlestickChart},{label:"Portfolio",icon:Gauge},{label:"Transactions",icon:CreditCard}];
-export default function App(){
- const [active,setActive]=useState("Overview"),[mobileOpen,setMobileOpen]=useState(false),[symbol,setSymbol]=useState("EURUSD"),[interval,setInterval]=useState("1h"),[search,setSearch]=useState("");
- const [token,setToken]=useState(()=>localStorage.getItem("tpro_token")||""),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[displayName,setDisplayName]=useState(""),[register,setRegister]=useState(false),[authError,setAuthError]=useState(""),[busy,setBusy]=useState(false);
- const [account,setAccount]=useState<Account|null>(null),[summary,setSummary]=useState<any>(null),[positions,setPositions]=useState<Position[]>([]);
- const [side,setSide]=useState<"buy"|"sell">("buy"),[quantity,setQuantity]=useState("0.01"),[orderMessage,setOrderMessage]=useState("");
- const {quotes,status}=useMarketData();
- const selected=quotes.find(q=>q.symbol===symbol);
- const filtered=useMemo(()=>quotes.filter(q=>(q.symbol+q.name).toLowerCase().includes(search.toLowerCase())),[quotes,search]);
- const headers={Authorization:`Bearer ${token}`};
- const refreshAccount=async(id:string)=>{const [s,p]=await Promise.all([api<any>(`/v1/accounts/${id}/summary`,{headers}),api<Position[]>(`/v1/accounts/${id}/positions`,{headers})]);setSummary(s);setPositions(p);};
- useEffect(()=>{if(!token)return;void api<Account[]>("/v1/accounts",{headers}).then(async a=>{const demo=a.find(x=>x.account_type==="demo");if(demo){setAccount(demo);await refreshAccount(demo.id);}}).catch(()=>{localStorage.removeItem("tpro_token");setToken("");});},[token]);
- const submitAuth=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setAuthError("");try{const result=await api<any>(register?"/v1/auth/register":"/v1/auth/login",{method:"POST",body:JSON.stringify(register?{email,password,displayName}:{email,password})});localStorage.setItem("tpro_token",result.token);setToken(result.token);if(result.demoAccountId)setAccount({id:result.demoAccountId,account_type:"demo",currency:"USD",leverage:100});}catch(err){setAuthError(err instanceof Error?err.message:"Authentication failed");}finally{setBusy(false);}};
- const placeOrder=async()=>{if(!account){setOrderMessage("Sign in to access your demo account.");return;}setBusy(true);setOrderMessage("");try{await api("/v1/orders",{method:"POST",headers:{...headers,"Idempotency-Key":crypto.randomUUID()},body:JSON.stringify({accountId:account.id,symbol,side,quantity})});await refreshAccount(account.id);setOrderMessage("Demo order filled and saved to your account.");}catch(e){setOrderMessage(e instanceof Error?e.message:"Order rejected");}finally{setBusy(false);}};
- const closePosition=async(id:string)=>{if(!account)return;try{await api(`/v1/positions/${id}/close`,{method:"POST",headers,body:JSON.stringify({accountId:account.id})});await refreshAccount(account.id);}catch(e){setOrderMessage(e instanceof Error?e.message:"Unable to close position");}};
- const logout=()=>{localStorage.removeItem("tpro_token");setToken("");setAccount(null);setSummary(null);setPositions([]);};
- if(!token)return <div className="auth-screen"><div className="auth-card"><div className="brand auth-brand"><div className="brand-mark">T</div><span>trading<span className="brand-accent">pro</span><small>FX</small></span></div><div className="eyebrow">TRADINGPROFX CLIENT PORTAL</div><h1>{register?"Create your trading account":"Welcome back"}</h1><p>Access your secure trading workspace and demo account.</p><form onSubmit={submitAuth} className="auth-form">{register&&<label>Full name<input required minLength={2} value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder="Your name"/></label>}<label>Email address<input required type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@example.com"/></label><label>Password<input required type="password" minLength={register?10:1} value={password} onChange={e=>setPassword(e.target.value)} placeholder={register?"At least 10 characters":"Your password"}/></label>{authError&&<div className="error-message">{authError}</div>}<button className="primary-btn auth-submit" disabled={busy}>{busy?"Please wait":register?"Create demo account":"Sign in"}</button></form><div className="auth-switch">{register?"Already registered?":"New to TradingProFX?"} <button onClick={()=>{setRegister(!register);setAuthError("");}}>{register?"Sign in":"Create an account"}</button></div><div className="auth-note"><ShieldCheck size={14}/> Demo environment · no real-money trading</div></div></div>;
- return <div className="app-shell"><aside className={`sidebar ${mobileOpen?"sidebar-open":""}`}><div className="brand"><div className="brand-mark">T</div><span>trading<span className="brand-accent">pro</span><small>FX</small></span><button className="icon-btn mobile-close" onClick={()=>setMobileOpen(false)}><X size={18}/></button></div><div className="workspace-label">TRADING WORKSPACE</div><nav className="side-nav">{nav.map(item=><button key={item.label} className={active===item.label?"nav-item active":"nav-item"} onClick={()=>{setActive(item.label);setMobileOpen(false);}}><item.icon size={18}/><span>{item.label}</span></button>)}</nav><div className="sidebar-divider"/><div className="workspace-label">ACCOUNT</div><button className="nav-item"><Wallet size={18}/><span>My accounts</span></button><button className="nav-item"><ShieldCheck size={18}/><span>Verification</span></button><button className="nav-item"><CircleHelp size={18}/><span>Help & support</span></button><div className="sidebar-bottom"><div className="account-mini"><div className="avatar">TP</div><div><strong>{email}</strong><span>Demo account</span></div><ChevronDown size={15}/></div><button className="nav-item" onClick={logout}><LogOut size={18}/><span>Sign out</span></button></div></aside>
- <main className="main-area"><header className="topbar"><div className="top-left"><button className="icon-btn menu-toggle" onClick={()=>setMobileOpen(true)}><Menu size={20}/></button><div className="breadcrumb">Workspace <span>/</span><strong>{active}</strong></div></div><div className="top-actions"><div className="environment-pill"><span/> DEMO ENVIRONMENT</div><div className="feed-status"><i className={status==="Streaming"?"connected":""}/>{status}</div><button className="icon-btn" aria-label="Notifications"><Bell size={18}/></button><div className="top-avatar">TP</div></div></header>
- <div className="page-content"><section className="welcome-row"><div><div className="eyebrow">TRADINGPROFX CLIENT PORTAL</div><h1>{active==="Overview"?"Market overview":active}</h1><p>Live market data and your persistent paper-trading account.</p></div><button className="primary-btn" onClick={()=>setActive("Trading terminal")}><Command size={16}/> Open terminal</button></section>
- <section className="stat-grid"><article className="stat-card"><div className="stat-top"><span>Account balance</span><Wallet size={17}/></div><div className="stat-value">{summary?Number(summary.balance).toLocaleString("en-US",{minimumFractionDigits:2}):"—"} <small>USD</small></div><div className="stat-foot"><span className="muted">Persistent demo ledger</span></div></article><article className="stat-card"><div className="stat-top"><span>Equity</span><Gauge size={17}/></div><div className="stat-value">{summary?Number(summary.equity).toLocaleString("en-US",{minimumFractionDigits:2}):"—"} <small>USD</small></div><div className="stat-foot"><span className="muted">Balance + floating P&amp;L</span></div></article><article className="stat-card"><div className="stat-top"><span>Open positions</span><Activity size={17}/></div><div className="stat-value">{positions.length}</div><div className="stat-foot"><span className="muted">Demo account positions</span></div></article><article className="stat-card"><div className="stat-top"><span>Floating P&amp;L</span><ArrowUpRight size={17}/></div><div className="stat-value">{summary?Number(summary.floatingPnl).toFixed(2):"—"} <small>USD</small></div><div className="stat-foot"><span className="muted">Mark-to-market estimate</span></div></article></section>
- <section className="content-grid"><article className="panel market-panel"><div className="panel-heading"><div><h2>Market watch</h2><p>Market-data provider · select an instrument</p></div><button className="subtle-btn" onClick={()=>window.location.reload()}><RefreshCw size={14}/> Refresh</button></div><div className="market-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search instruments"/></div><div className="market-table"><div className="table-head"><span>INSTRUMENT</span><span>MID PRICE</span><span>PROVIDER</span></div>{filtered.map(q=><button key={q.symbol} className={symbol===q.symbol?"market-row selected":"market-row"} onClick={()=>setSymbol(q.symbol)}><span className="instrument"><b>{q.symbol}</b><small>{q.name}</small></span><strong>{Number(q.last).toLocaleString(undefined,{maximumFractionDigits:6})}</strong><span className="quote-provider">{q.provider}</span></button>)}</div><div className="data-note"><span className={quotes.length?"status-dot":"status-dot offline"}/>{quotes.length?status:"No quotes received. Configure the market-data provider API key."}</div></article>
- <article className="panel chart-panel"><div className="panel-heading"><div><h2>{symbol}</h2><p>{selected?.name||"Waiting for market quote"}</p></div><span className="chart-badge">{selected?selected.provider:"Feed offline"}</span></div><div className="chart-toolbar"><div className="timeframes">{["1m","5m","15m","1h","4h","1d"].map(t=><button key={t} className={interval===t?"chosen":""} onClick={()=>setInterval(t)}>{t}</button>)}</div></div><MarketChart symbol={symbol} interval={interval}/><div className="chart-footer"><span>Bid <b>{selected?.bid||"—"}</b></span><span>Ask <b>{selected?.ask||"—"}</b></span><span>Source <b>{selected?.provider||"—"}</b> · Spread <b>{selected?.execution_source==="paper_modeled"?"modeled for demo":selected?.execution_source==="provider"?"provider bid/ask":"unavailable"}</b></span></div></article></section>
- <section className="panel order-panel"><div className="panel-heading"><div><h2>Demo order ticket</h2><p>Orders execute only on fresh provider quotes in the isolated paper account.</p></div><span className="chart-badge">PAPER EXECUTION</span></div><div className="order-form"><div className="order-symbol"><label>Instrument</label><strong>{symbol}</strong></div><div className="order-quantity"><label>Quantity (lots)</label><input value={quantity} onChange={e=>setQuantity(e.target.value)} inputMode="decimal"/></div><div className="order-side"><button className={side==="buy"?"buy selected":"buy"} onClick={()=>setSide("buy")}>Buy {selected?.ask||""}</button><button className={side==="sell"?"sell selected":"sell"} onClick={()=>setSide("sell")}>Sell {selected?.bid||""}</button></div><button className="primary-btn" disabled={busy||!selected||!selected.execution_ready} onClick={placeOrder}>{busy?"Processing":"Place demo order"}</button></div>{orderMessage&&<div className="order-message">{orderMessage}</div>}</section>
- <section className="panel positions-panel"><div className="panel-heading"><div><h2>Open positions</h2><p>Persistent positions on your demo account</p></div><button className="subtle-btn" onClick={()=>account&&refreshAccount(account.id)}><RefreshCw size={14}/> Refresh</button></div>{positions.length?<div className="positions-table"><div className="table-head"><span>INSTRUMENT</span><span>SIDE / SIZE</span><span>ENTRY</span><span>ACTION</span></div>{positions.map(p=><div className="position-row" key={p.id}><b>{p.instrument}</b><span>{p.side.toUpperCase()} · {p.quantity}</span><span>{p.entry_price}</span><button className="outline-btn" onClick={()=>closePosition(p.id)}>Close</button></div>)}</div>:<div className="empty-state"><div className="empty-icon"><CandlestickChart size={22}/></div><strong>No open positions</strong><span>Place a demo order when fresh market quotes are available. Your trades will be saved in the database.</span></div>}</section>
- <footer className="footer"><span>© 2026 TradingProFX</span><span><ShieldCheck size={13}/> Demo-only execution</span><span>Market data: <b>{status}</b></span></footer></div></main>{mobileOpen&&<button className="scrim" onClick={()=>setMobileOpen(false)} aria-label="Close navigation"/>}</div>;
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
+
+function RequireAuth({ children }: { children: React.ReactNode }) {
+  const { user, ready } = useAuth();
+  if (!ready) return <div className="auth-screen"><span className="spinner" /></div>;
+  if (!user) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+function RequireAdmin({ children }: { children: React.ReactNode }) {
+  const { user, ready } = useAuth();
+  if (!ready) return <div className="auth-screen"><span className="spinner" /></div>;
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.role !== "admin") return <Navigate to="/app" replace />;
+  return <>{children}</>;
+}
+
+export default function App() {
+  const { init, ready } = useAuth();
+  useEffect(() => {
+    void init();
+  }, []);
+  if (!ready) return <div className="auth-screen"><Spinner /></div>;
+  return (
+    <>
+      <ScrollToTop />
+      <Routes>
+        <Route element={<MarketingShell />}>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/markets" element={<MarketsPage />} />
+          <Route path="/accounts" element={<AccountsPage />} />
+          <Route path="/platforms" element={<PlatformsPage />} />
+          <Route path="/education" element={<EducationPage />} />
+          <Route path="/about" element={<AboutPage />} />
+          <Route path="/legal" element={<LegalPage />} />
+          <Route path="/contact" element={<ContactPage />} />
+        </Route>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route
+          path="/app"
+          element={
+            <RequireAuth>
+              <PortalLayout />
+            </RequireAuth>
+          }
+        >
+          <Route index element={<OverviewPage />} />
+          <Route path="terminal" element={<TerminalPage />} />
+          <Route path="orders" element={<OrdersPage />} />
+          <Route path="history" element={<HistoryPage />} />
+          <Route path="backtests" element={<BacktestsPage />} />
+          <Route path="funding" element={<FundingPage />} />
+          <Route path="kyc" element={<KycPage />} />
+          <Route path="support" element={<SupportPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+        </Route>
+        <Route
+          path="/admin"
+          element={
+            <RequireAdmin>
+              <AdminLayout />
+            </RequireAdmin>
+          }
+        >
+          <Route index element={<AdminOverview />} />
+          <Route path="users" element={<AdminUsers />} />
+          <Route path="users/:id" element={<AdminUserDetail />} />
+          <Route path="funding" element={<AdminFunding />} />
+          <Route path="kyc" element={<AdminKyc />} />
+          <Route path="tickets" element={<AdminTickets />} />
+          <Route path="instruments" element={<AdminInstruments />} />
+          <Route path="audit" element={<AdminAudit />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      <Toasts />
+    </>
+  );
 }

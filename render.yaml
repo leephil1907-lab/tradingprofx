@@ -1,9 +1,23 @@
+# TradingProFX — Render blueprint
+#
+# Single-service deployment: the Fastify API also serves the built React client
+# (see server/index.ts static serving), so one web service runs the whole platform.
+#
+# Required environment variables to set in the Render dashboard (sync: false):
+#   DATABASE_URL      — PostgreSQL connection string (Supabase pooler, Neon, Render Postgres…)
+#   CORS_ORIGIN       — only needed if the client is hosted on a different origin (e.g. Vercel).
+#                       Same-origin deploys can leave this at the default.
+#   TWELVEDATA_API_KEY — optional. Without it the platform runs on the public fallback feed
+#                        (Kraken crypto + Yahoo FX/metals/indices) and says so in the UI.
+#
+# After the first deploy run:  npm run db:migrate   (also included in the build command below)
+# Then promote your admin account:  ADMIN_EMAIL=you@example.com npm run admin:promote
 services:
   - type: web
-    name: tradingprofx-api
+    name: tradingprofx
     runtime: node
     plan: starter
-    buildCommand: npm install --include=dev && npm run build:api && npm run db:migrate
+    buildCommand: npm install --include=dev && npm run build && npm run build:api && npm run db:migrate
     startCommand: node dist-server/index.js
     healthCheckPath: /health
     envVars:
@@ -11,19 +25,15 @@ services:
         value: production
       - key: DATABASE_URL
         sync: false
+      - key: DATABASE_SSL
+        value: "true"
       - key: JWT_SECRET
         generateValue: true
       - key: CORS_ORIGIN
         sync: false
       - key: TWELVEDATA_API_KEY
         sync: false
-      - key: DATABASE_SSL
-        value: "true"
-  - type: web
-    name: tradingprofx-web
-    runtime: static
-    buildCommand: npm install --include=dev && npm run build
-    staticPublishPath: dist
-    envVars:
-      - key: VITE_API_BASE_URL
-        sync: false
+      - key: MARKET_POLL_MS
+        value: "60000"
+      - key: PAPER_SPREAD_BPS
+        value: "1.5"
