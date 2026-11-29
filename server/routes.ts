@@ -167,6 +167,7 @@ export async function routes(app: FastifyInstance) {
   });
   app.post("/v1/admin/prop/evaluations/:id/activate", { preHandler: requireAdmin }, async (req, reply) => {
     const admin = (req as any).user;
+    if (process.env.PROP_RISK_ENGINE_ENABLED !== "true") return reply.code(503).send({ error: "Prop account activation is disabled until automated drawdown and trading-rule enforcement has been deployed and verified." });
     const result = await transaction(async (c) => {
       const e = await c.query(
         "SELECT e.*,p.name AS plan_name FROM prop_evaluations e JOIN prop_plans p ON p.id=e.plan_id WHERE e.id=$1 FOR UPDATE",
