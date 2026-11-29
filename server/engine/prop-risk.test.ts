@@ -22,7 +22,7 @@ test("fails on the daily loss threshold", () => {
 });
 
 test("fails on the static maximum drawdown threshold", () => {
-  assert.deepEqual(decidePropEvaluation({ ...base, equity: "9000" }), { status: "failed", reason: "Maximum static drawdown breached" });
+  assert.deepEqual(decidePropEvaluation({ ...base, equity: "9000", dailyStartEquity: "9400" }), { status: "failed", reason: "Maximum static drawdown breached" });
 });
 
 test("passes only after target and minimum trading days", () => {
