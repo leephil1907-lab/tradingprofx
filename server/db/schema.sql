@@ -213,3 +213,11 @@ CREATE TABLE IF NOT EXISTS prop_evaluations (
 );
 CREATE INDEX IF NOT EXISTS prop_evaluations_user_idx ON prop_evaluations(user_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS prop_evaluations_status_idx ON prop_evaluations(status,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS prop_risk_state (
+ evaluation_id UUID PRIMARY KEY REFERENCES prop_evaluations(id) ON DELETE CASCADE,
+ daily_start_date DATE NOT NULL,
+ daily_start_equity NUMERIC(20,8) NOT NULL,
+ last_equity NUMERIC(20,8) NOT NULL,
+ last_checked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
