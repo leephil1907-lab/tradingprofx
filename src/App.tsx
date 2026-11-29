@@ -46,7 +46,7 @@ function App() {
       </header>
 
       <div className="page-content">
-        <section className="welcome-row"><div><div className="eyebrow">SATURDAY, 29 NOVEMBER 2026</div><h1>{active === "Overview" ? "Market overview" : active}</h1><p>Your trading workspace at a glance.</p></div><button className="primary-btn"><Command size={16}/> Open terminal</button></section>
+        <section className="welcome-row"><div><div className="eyebrow">YOUR TRADING WORKSPACE</div><h1>{active === "Overview" ? "Market overview" : active}</h1><p>Your trading workspace at a glance.</p></div><button className="primary-btn"><Command size={16}/> Open terminal</button></section>
 
         <section className="stat-grid">
           <article className="stat-card"><div className="stat-top"><span>Account balance</span><Wallet size={17}/></div><div className="stat-value">— <small>USD</small></div><div className="stat-foot"><span className="muted">Connect an account to load balance</span></div></article>
