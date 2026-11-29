@@ -25,7 +25,7 @@ export function startMarketData(){if(timer)return;void poll();timer=setInterval(
 export function stopMarketData(){if(timer)clearInterval(timer);timer=undefined;}
 export async function getQuotes(){const r=await pool.query("SELECT q.instrument AS symbol,i.name,q.bid::text,q.ask::text,((q.bid+q.ask)/2)::text AS last,q.provider,q.source_time,q.received_at FROM market_quotes q JOIN instruments i ON i.symbol=q.instrument ORDER BY q.instrument");return r.rows;}
 export async function getCandles(symbol:string,interval:string,limit:number){
- let r=await pool.query("SELECT extract(epoch from open_time)::bigint AS time,open::float8,high::float8,low::float8,close::float8,COALESCE(volume,0)::float8 AS volume FROM market_candles WHERE instrument=$1 AND timeframe=$2 ORDER BY open_time DESC LIMIT $3",[symbol,interval,limit]);
+ let r=await pool.query("SELECT extract(epoch from open_time)::double precision AS time,open::float8,high::float8,low::float8,close::float8,COALESCE(volume,0)::float8 AS volume FROM market_candles WHERE instrument=$1 AND timeframe=$2 ORDER BY open_time DESC LIMIT $3",[symbol,interval,limit]);
  if(r.rowCount<Math.min(limit,80)&&process.env.TWELVEDATA_API_KEY){
   const map:Record<string,string>={"1m":"1min","5m":"5min","15m":"15min","1h":"1h","4h":"4h","1d":"1day"};
   try{
@@ -33,7 +33,7 @@ export async function getCandles(symbol:string,interval:string,limit:number){
    const response=await fetch(url,{signal:AbortSignal.timeout(12000)});const data:any=await response.json();
    if(Array.isArray(data.values)){for(const v of data.values.reverse()){await pool.query("INSERT INTO market_candles(instrument,timeframe,open_time,open,high,low,close,volume,provider) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'twelvedata') ON CONFLICT(instrument,timeframe,open_time) DO UPDATE SET open=EXCLUDED.open,high=EXCLUDED.high,low=EXCLUDED.low,close=EXCLUDED.close,volume=EXCLUDED.volume,provider=EXCLUDED.provider",[symbol,interval,new Date(v.datetime),v.open,v.high,v.low,v.close,v.volume||0]);}}
   }catch(error){console.error("Candle history error",symbol,interval,error instanceof Error?error.message:error);}
-  r=await pool.query("SELECT extract(epoch from open_time)::bigint AS time,open::float8,high::float8,low::float8,close::float8,COALESCE(volume,0)::float8 AS volume FROM market_candles WHERE instrument=$1 AND timeframe=$2 ORDER BY open_time DESC LIMIT $3",[symbol,interval,limit]);
+  r=await pool.query("SELECT extract(epoch from open_time)::double precision AS time,open::float8,high::float8,low::float8,close::float8,COALESCE(volume,0)::float8 AS volume FROM market_candles WHERE instrument=$1 AND timeframe=$2 ORDER BY open_time DESC LIMIT $3",[symbol,interval,limit]);
  }
  return r.rows.reverse();
 }
