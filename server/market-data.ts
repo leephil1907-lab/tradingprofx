@@ -1,0 +1,27 @@
+import { EventEmitter } from "node:events";
+import { pool } from "./db.js";
+export const marketBus=new EventEmitter();
+const pairs:Record<string,string>={EURUSD:"EUR/USD",GBPUSD:"GBP/USD",USDJPY:"USD/JPY",XAUUSD:"XAU/USD",BTCUSD:"BTC/USD"};
+let timer:NodeJS.Timeout|undefined;
+export function marketStatus(){return {provider:process.env.TWELVEDATA_API_KEY?"twelvedata":"unconfigured",connected:Boolean(process.env.TWELVEDATA_API_KEY),lastUpdate:globalLastUpdate, message:process.env.TWELVEDATA_API_KEY?"Waiting for provider quotes":"Set TWELVEDATA_API_KEY to enable live market data"};}
+let globalLastUpdate:string|null=null;
+async function poll(){
+ const key=process.env.TWELVEDATA_API_KEY;if(!key)return;
+ for(const [symbol,pair] of Object.entries(pairs)){
+  try{
+   const url=new URL("https://api.twelvedata.com/quote");url.searchParams.set("symbol",pair);url.searchParams.set("apikey",key);
+   const response=await fetch(url,{signal:AbortSignal.timeout(8000)});if(!response.ok)continue;
+   const data:any=await response.json();const price=Number(data.close),change=Number(data.percent_change);
+   if(!Number.isFinite(price)||price<=0)continue;
+   const spread=price*(symbol==="BTCUSD"?0.0002:0.00008);
+   const sourceTime=data.datetime?new Date(data.datetime):new Date();
+   const quote={symbol,bid:(price-spread/2).toString(),ask:(price+spread/2).toString(),last:price.toString(),changePercent:Number.isFinite(change)?change:null,provider:"twelvedata",sourceTime:sourceTime.toISOString(),receivedAt:new Date().toISOString()};
+   await pool.query("INSERT INTO market_quotes(instrument,bid,ask,provider,source_time,received_at) VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(instrument) DO UPDATE SET bid=EXCLUDED.bid,ask=EXCLUDED.ask,provider=EXCLUDED.provider,source_time=EXCLUDED.source_time,received_at=now()",[symbol,quote.bid,quote.ask,quote.provider,sourceTime]);
+   globalLastUpdate=quote.receivedAt;marketBus.emit("quote",quote);
+  }catch(error){console.error("Market quote error",symbol,error instanceof Error?error.message:error);}
+ }
+}
+export function startMarketData(){if(timer)return;void poll();timer=setInterval(()=>void poll(),Number(process.env.MARKET_POLL_MS||15000));}
+export function stopMarketData(){if(timer)clearInterval(timer);timer=undefined;}
+export async function getQuotes(){const r=await pool.query("SELECT q.instrument AS symbol,i.name,q.bid::text,q.ask::text,((q.bid+q.ask)/2)::text AS last,q.provider,q.source_time,q.received_at FROM market_quotes q JOIN instruments i ON i.symbol=q.instrument ORDER BY q.instrument");return r.rows;}
+export async function getCandles(symbol:string,interval:string,limit:number){const r=await pool.query("SELECT extract(epoch from open_time)::bigint AS time,open::float8,high::float8,low::float8,close::float8,COALESCE(volume,0)::float8 AS volume FROM market_candles WHERE instrument=$1 AND timeframe=$2 ORDER BY open_time DESC LIMIT $3",[symbol,interval,limit]);return r.rows.reverse();}
