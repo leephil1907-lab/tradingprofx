@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { useAuth } from "./lib/store";
-import { AdminLayout, MarketingShell, PortalLayout } from "./components/Layout";
+import { MarketingShell, PortalLayout } from "./components/Layout";
 import { RouteTransition } from "./components/Motion";
 import { Toasts } from "./components/UI";
 
@@ -30,16 +30,6 @@ const FundingPage = lazy(() => import("./pages/portal/Funding"));
 const KycPage = lazy(() => import("./pages/portal/Account").then((m) => ({ default: m.KycPage })));
 const SettingsPage = lazy(() => import("./pages/portal/Account").then((m) => ({ default: m.SettingsPage })));
 const SupportPage = lazy(() => import("./pages/portal/Support"));
-const AdminOverview = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminOverview })));
-const AdminUsers = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminUsers })));
-const AdminUserDetail = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminUserDetail })));
-const AdminFunding = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminFunding })));
-const AdminKyc = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminKyc })));
-const AdminTickets = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminTickets })));
-const AdminInstruments = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminInstruments })));
-const AdminAudit = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminAudit })));
-const AdminEmails = lazy(() => import("./pages/admin/AdminPages").then((m) => ({ default: m.AdminEmails })));
-const AdminProp = lazy(() => import("./pages/admin/AdminProp"));
 
 function RouteLoader() {
   return (
@@ -65,13 +55,6 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-function RequireAdmin({ children }: { children: React.ReactNode }) {
-  const { user, ready } = useAuth();
-  if (!ready) return <div className="route-loader"><div className="spinner" /><span>Checking session</span></div>;
-  if (!user) return <Navigate to="/login" replace />;
-  if (user.role !== "admin") return <Navigate to="/app" replace />;
-  return <>{children}</>;
-}
 
 function PublicPage({ children }: { children: React.ReactNode }) {
   return <RouteTransition>{children}</RouteTransition>;
@@ -136,26 +119,7 @@ export default function App() {
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/app" replace />} />
               </Route>
-              <Route
-                path="/admin"
-                element={
-                  <RequireAdmin>
-                    <AdminLayout />
-                  </RequireAdmin>
-                }
-              >
-                <Route index element={<AdminOverview />} />
-                <Route path="users" element={<AdminUsers />} />
-                <Route path="users/:id" element={<AdminUserDetail />} />
-                <Route path="funding" element={<AdminFunding />} />
-                <Route path="prop" element={<AdminProp />} />
-                <Route path="kyc" element={<AdminKyc />} />
-                <Route path="tickets" element={<AdminTickets />} />
-                <Route path="instruments" element={<AdminInstruments />} />
-                <Route path="emails" element={<AdminEmails />} />
-                <Route path="audit" element={<AdminAudit />} />
-                <Route path="*" element={<Navigate to="/admin" replace />} />
-              </Route>
+     </Route>
             </Routes>
           </motion.div>
         </AnimatePresence>
