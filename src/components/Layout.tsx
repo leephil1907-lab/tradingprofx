@@ -731,6 +731,7 @@ const ADMIN_NAV = [
   { to: "/admin", label: "Overview", icon: Gauge, end: true },
   { to: "/admin/users", label: "Users", icon: Activity },
   { to: "/admin/funding", label: "Funding review", icon: CreditCard },
+  { to: "/admin/prop", label: "Prop challenges", icon: Target },
   { to: "/admin/kyc", label: "KYC review", icon: FileCheck2 },
   { to: "/admin/tickets", label: "Support queue", icon: CircleHelp },
   { to: "/admin/emails", label: "Email outbox", icon: BookOpen },
