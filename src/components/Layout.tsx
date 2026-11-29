@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  Activity, ArrowRight, ArrowUpRight, BookOpen, CandlestickChart, ChevronDown, CircleHelp, CreditCard, FileCheck2,
+  Activity, ArrowRight, ArrowUpRight, BookOpen, CandlestickChart, ChevronDown, CircleHelp, CreditCard, FileCheck2, Target,
   FlaskConical, Gauge, Globe2, LayoutDashboard, LifeBuoy, LogOut, Menu, Settings2, ShieldCheck, TrendingUp, Wallet, X,
 } from "lucide-react";
 import { Badge, cls, statusTone } from "./UI";
@@ -48,6 +48,7 @@ interface NavEntry {
 }
 
 const NAV: NavEntry[] = [
+  { label: "Funded", to: "/challenges", columns: [{ title: "Prop trading", links: [{ label: "Challenge accounts", to: "/challenges", desc: "Evaluation plans and account sizes", icon: Target }, { label: "Programme rules", to: "/challenges", desc: "Profit targets and risk parameters", icon: ShieldCheck }] }], feature: { title: "Prove your edge", body: "Explore simulated evaluation accounts with clear programme parameters.", to: "/challenges", cta: "Explore challenges" } },
   {
     label: "Markets",
     to: "/markets",
