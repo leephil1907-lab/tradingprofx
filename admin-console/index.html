@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta name="theme-color" content="#101510">
+  <title>TradingProFX · Private Administration</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
+  <main class="frame">
+    <header class="topbar"><a class="brand" href="#"><span class="brand-mark">T</span><span>TRADINGPRO<span class="accent">FX</span><small>PRIVATE OPERATIONS</small></span></a><div class="top-right"><span class="secure"><i></i> PRIVATE CONSOLE</span><button id="logout" class="ghost hidden">Sign out</button></div></header>
+    <section id="login-view" class="login-wrap">
+      <div class="login-card">
+        <p class="eyebrow">RESTRICTED ACCESS</p><h1>Administrator sign in</h1><p class="muted">This console is separate from the customer trading website. Only accounts with the administrator role can continue.</p>
+        <form id="login-form">
+          <label>API service URL<input id="api-url" type="url" placeholder="https://your-tradingprofx-api.onrender.com" required></label>
+          <label>Email address<input id="email" type="email" autocomplete="username" required></label>
+          <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+          <button class="primary" type="submit">Authenticate <span>→</span></button>
+          <p id="login-error" class="error" role="alert"></p>
+        </form>
+        <div class="security-note"><span>⌑</span><p>Every operational API request is independently checked for administrator permissions. Hiding this URL is not the security boundary.</p></div>
+      </div>
+    </section>
+    <section id="console-view" class="console hidden">
+      <aside class="sidebar"><div class="side-label">WORKSPACE</div><nav id="nav">
+        <button data-view="overview" class="active">◫ <span>Overview</span></button>
+        <button data-view="users">♙ <span>Users</span></button>
+        <button data-view="funding">＄ <span>Funding review</span></button>
+        <button data-view="prop">◎ <span>Prop challenges</span></button>
+        <button data-view="kyc">▣ <span>KYC review</span></button>
+        <button data-view="tickets">✉ <span>Support queue</span></button>
+        <button data-view="instruments">⌁ <span>Instruments</span></button>
+      </nav><div class="side-foot"><span class="pulse"></span> API authenticated</div></aside>
+      <section class="content"><div class="content-head"><div><p class="eyebrow">TRADINGPROFX / OPERATIONS</p><h1 id="view-title">Overview</h1><p id="view-subtitle" class="muted">Live operational snapshot</p></div><button id="refresh" class="ghost">↻ Refresh</button></div><div id="notice" class="notice hidden"></div><div id="view-content"><div class="loading">Loading secure workspace…</div></div></section>
+    </section>
+    <footer>TradingProFX · Private operations environment · Access is logged and audited</footer>
+  </main>
+  <script src="./app.js"></script>
+</body>
+</html>
