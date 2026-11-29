@@ -6,6 +6,7 @@ import { AdminLayout, MarketingShell, PortalLayout } from "./components/Layout";
 import { RouteTransition } from "./components/Motion";
 import { Toasts } from "./components/UI";
 
+const ChallengesPage = lazy(() => import("./pages/Challenges"));
 const HomePage = lazy(() => import("./pages/Marketing").then((m) => ({ default: m.HomePage })));
 const MarketsPage = lazy(() => import("./pages/Marketing").then((m) => ({ default: m.MarketsPage })));
 const ToolsPage = lazy(() => import("./pages/Marketing").then((m) => ({ default: m.ToolsPage })));
@@ -99,6 +100,7 @@ export default function App() {
             <Routes location={location}>
               <Route element={<MarketingShell />}>
                 <Route path="/" element={<PublicPage><HomePage /></PublicPage>} />
+                <Route path="/challenges" element={<PublicPage><ChallengesPage /></PublicPage>} />
                 <Route path="/markets" element={<PublicPage><MarketsPage /></PublicPage>} />
                 <Route path="/tools" element={<PublicPage><ToolsPage /></PublicPage>} />
                 <Route path="/status" element={<PublicPage><StatusPage /></PublicPage>} />
