@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  Activity, ArrowLeftRight, Bell, BookOpen, CandlestickChart, ChevronDown, CircleHelp, CreditCard, FileCheck2,
-  FlaskConical, Gauge, LayoutDashboard, LifeBuoy, LogOut, Menu, Settings2, ShieldCheck, TrendingUp, Wallet, X,
+  Activity, ArrowLeftRight, BarChart3, Bell, BookOpen, CandlestickChart, ChevronDown, CircleHelp, CreditCard, FileCheck2,
+  FlaskConical, Gauge, HandCoins, LayoutDashboard, LifeBuoy, LogOut, Menu, NotebookPen, Rocket, Settings2, ShieldCheck,
+  Target, TrendingUp, Wallet, X,
 } from "lucide-react";
 import { Badge, Button, cls, statusTone } from "./UI";
 import { useAuth, toast } from "../lib/store";
@@ -13,6 +14,16 @@ import { useMarketData } from "../hooks/useMarketData";
 /* ================================================================ marketing */
 
 const NAV: { label: string; items: { label: string; to: string; desc: string }[] }[] = [
+  {
+    label: "Funded Trader",
+    items: [
+      { label: "Funded Programme", to: "/funded-trader", desc: "Trade our capital, keep 80%" },
+      { label: "Challenges", to: "/challenges", desc: "$10K–$50K accounts, evaluations & instant" },
+      { label: "How It Works", to: "/how-it-works", desc: "From challenge to payout" },
+      { label: "Trading Rules", to: "/rules", desc: "Targets, drawdown and payouts" },
+      { label: "Platform", to: "/platform", desc: "The terminal funded accounts use" },
+    ],
+  },
   {
     label: "Accounts",
     items: [
@@ -219,6 +230,15 @@ const PORTAL_NAV = [
   { to: "/app/settings", label: "Settings", icon: Settings2 },
 ];
 
+const FUNDED_NAV = [
+  { to: "/dashboard", label: "Trader dashboard", icon: Gauge, end: true },
+  { to: "/dashboard/accounts", label: "Funded accounts", icon: Target },
+  { to: "/dashboard/analytics", label: "Analytics", icon: BarChart3 },
+  { to: "/dashboard/journal", label: "Journal", icon: NotebookPen },
+  { to: "/dashboard/payouts", label: "Payouts", icon: HandCoins },
+  { to: "/challenges", label: "Challenges", icon: Rocket },
+];
+
 export function FeedStatusPill() {
   const { status, connected } = useMarketData();
   return (
@@ -359,6 +379,15 @@ export function PortalLayout() {
               <span>{item.label}</span>
             </NavLink>
           ))}
+        </nav>
+        <div className="workspace-label">FUNDED PROGRAMME</div>
+        <nav className="side-nav">
+          {FUNDED_NAV.map((item) => (
+            <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => cls("nav-item", isActive && "active")} style={{ textDecoration: "none" }}>
+              <item.icon size={17} />
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
           {user.role === "admin" ? (
             <NavLink to="/admin" className="nav-item" style={{ textDecoration: "none" }}>
               <ShieldCheck size={17} />
@@ -420,6 +449,7 @@ export function PortalLayout() {
 
 const ADMIN_NAV = [
   { to: "/admin", label: "Overview", icon: Gauge, end: true },
+  { to: "/admin/prop", label: "Funded programme", icon: Rocket },
   { to: "/admin/users", label: "Users", icon: Activity },
   { to: "/admin/funding", label: "Funding review", icon: CreditCard },
   { to: "/admin/kyc", label: "KYC review", icon: FileCheck2 },

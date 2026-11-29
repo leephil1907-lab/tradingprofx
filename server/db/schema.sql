@@ -151,3 +151,140 @@ ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS provider_ref TEXT;
 ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS method_details TEXT;
 CREATE INDEX IF NOT EXISTS orders_status_idx ON orders(status) WHERE status='pending';
 CREATE INDEX IF NOT EXISTS funding_status_idx ON funding_requests(status,created_at DESC);
+
+-- ===========================================================================
+-- Funded programme (prop trading): challenge plans, prop accounts, risk
+-- events, payout requests and the trader journal.
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS challenge_plans (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  phase TEXT NOT NULL DEFAULT 'evaluation' CHECK (phase IN ('evaluation','instant')),
+  account_size NUMERIC(14,2) NOT NULL,
+  price NUMERIC(10,2) NOT NULL,
+  currency CHAR(3) NOT NULL DEFAULT 'USD',
+  profit_target NUMERIC(14,2) NOT NULL DEFAULT 0,
+  max_daily_loss NUMERIC(14,2) NOT NULL DEFAULT 0,
+  daily_loss_type TEXT NOT NULL DEFAULT 'soft' CHECK (daily_loss_type IN ('soft','hard')),
+  max_drawdown NUMERIC(14,2) NOT NULL DEFAULT 0,
+  drawdown_type TEXT NOT NULL DEFAULT 'static' CHECK (drawdown_type IN ('static','trailing')),
+  min_trading_days INT NOT NULL DEFAULT 0,
+  consistency_pct NUMERIC(5,2),
+  max_lots NUMERIC(10,2) NOT NULL DEFAULT 5,
+  max_positions INT NOT NULL DEFAULT 10,
+  profit_split_pct NUMERIC(5,2) NOT NULL DEFAULT 80,
+  payout_frequency TEXT NOT NULL DEFAULT 'anytime' CHECK (payout_frequency IN ('anytime','daily','weekly')),
+  min_payout NUMERIC(10,2) NOT NULL DEFAULT 100,
+  live_eligibility_payouts NUMERIC(14,2) NOT NULL DEFAULT 12000,
+  enabled BOOLEAN NOT NULL DEFAULT true,
+  sort INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS prop_accounts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id),
+  plan_id UUID NOT NULL REFERENCES challenge_plans(id),
+  trading_account_id UUID NOT NULL REFERENCES trading_accounts(id),
+  phase TEXT NOT NULL DEFAULT 'evaluation' CHECK (phase IN ('evaluation','funded')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','passed','failed','breached','completed')),
+  account_size NUMERIC(14,2) NOT NULL,
+  start_balance NUMERIC(14,2) NOT NULL,
+  profit_target NUMERIC(14,2) NOT NULL DEFAULT 0,
+  max_daily_loss NUMERIC(14,2) NOT NULL DEFAULT 0,
+  daily_loss_type TEXT NOT NULL DEFAULT 'soft',
+  max_drawdown NUMERIC(14,2) NOT NULL DEFAULT 0,
+  drawdown_type TEXT NOT NULL DEFAULT 'static',
+  min_trading_days INT NOT NULL DEFAULT 0,
+  consistency_pct NUMERIC(5,2),
+  max_lots NUMERIC(10,2) NOT NULL DEFAULT 5,
+  max_positions INT NOT NULL DEFAULT 10,
+  profit_split_pct NUMERIC(5,2) NOT NULL DEFAULT 80,
+  payout_frequency TEXT NOT NULL DEFAULT 'anytime',
+  min_payout NUMERIC(10,2) NOT NULL DEFAULT 100,
+  live_eligibility_payouts NUMERIC(14,2) NOT NULL DEFAULT 12000,
+  trading_days INT NOT NULL DEFAULT 0,
+  last_trading_day DATE,
+  high_water_equity NUMERIC(14,2),
+  day_start_equity NUMERIC(14,2),
+  day_date DATE,
+  day_locked BOOLEAN NOT NULL DEFAULT false,
+  breach_reason TEXT,
+  payout_total NUMERIC(14,2) NOT NULL DEFAULT 0,
+  passed_at TIMESTAMPTZ,
+  failed_at TIMESTAMPTZ,
+  live_eligible_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS prop_accounts_user_idx ON prop_accounts(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS prop_accounts_status_idx ON prop_accounts(status, phase);
+
+CREATE TABLE IF NOT EXISTS challenge_purchases (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id),
+  plan_id UUID NOT NULL REFERENCES challenge_plans(id),
+  amount NUMERIC(10,2) NOT NULL,
+  currency CHAR(3) NOT NULL DEFAULT 'USD',
+  method TEXT NOT NULL DEFAULT 'card',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','failed','cancelled')),
+  provider_ref TEXT,
+  prop_account_id UUID REFERENCES prop_accounts(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  paid_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS payout_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id),
+  prop_account_id UUID NOT NULL REFERENCES prop_accounts(id),
+  amount NUMERIC(14,2) NOT NULL CHECK (amount > 0),
+  trader_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+  currency CHAR(3) NOT NULL DEFAULT 'USD',
+  method TEXT NOT NULL DEFAULT 'crypto',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','paid')),
+  note TEXT,
+  reviewed_by UUID REFERENCES users(id),
+  reviewed_at TIMESTAMPTZ,
+  provider_ref TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS payout_user_idx ON payout_requests(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS payout_status_idx ON payout_requests(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS risk_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  prop_account_id UUID NOT NULL REFERENCES prop_accounts(id),
+  kind TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'info' CHECK (severity IN ('info','warning','breach')),
+  details JSONB NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS risk_events_account_idx ON risk_events(prop_account_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS journal_entries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id),
+  account_id UUID REFERENCES trading_accounts(id),
+  position_id UUID,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  tags TEXT[] NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS journal_user_idx ON journal_entries(user_id, created_at DESC);
+
+-- Allow prop accounts to use the paper engine alongside demo accounts.
+ALTER TABLE trading_accounts DROP CONSTRAINT IF EXISTS trading_accounts_account_type_check;
+ALTER TABLE trading_accounts ADD CONSTRAINT trading_accounts_account_type_check CHECK (account_type IN ('demo','live','prop'));
+
+-- Default challenge plans (adapted from public prop-firm conventions; fully editable in the admin panel).
+INSERT INTO challenge_plans (code,name,phase,account_size,price,profit_target,max_daily_loss,daily_loss_type,max_drawdown,drawdown_type,min_trading_days,consistency_pct,max_lots,max_positions,profit_split_pct,payout_frequency,min_payout,live_eligibility_payouts,sort) VALUES
+ ('EVAL-10K','10K Evaluation','evaluation',10000,79,1000,300,'soft',500,'static',0,NULL,2,10,80,'anytime',200,12000,1),
+ ('EVAL-25K','25K Evaluation','evaluation',25000,153,2000,600,'soft',1000,'static',0,NULL,5,15,80,'anytime',400,12000,2),
+ ('EVAL-50K','50K Evaluation','evaluation',50000,263,3500,900,'soft',1500,'static',0,NULL,10,20,80,'anytime',600,12000,3),
+ ('INST-10K','10K Instant Funding','instant',10000,129,0,300,'soft',500,'static',0,NULL,2,10,80,'anytime',200,12000,4),
+ ('INST-25K','25K Instant Funding','instant',25000,249,0,600,'soft',1000,'static',0,NULL,5,15,80,'anytime',400,12000,5),
+ ('INST-50K','50K Instant Funding','instant',50000,429,0,900,'soft',1500,'static',0,NULL,10,20,80,'anytime',600,12000,6)
+ON CONFLICT(code) DO NOTHING;

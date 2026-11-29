@@ -1,4 +1,5 @@
 import { Decimal } from "decimal.js";
+import type { PoolClient } from "pg";
 import { pool, transaction } from "../db.js";
 import { D, requiredMargin, unrealizedPnl } from "./math.js";
 
@@ -6,6 +7,33 @@ export type OrderType = "market" | "limit" | "stop";
 
 export async function notifyUser(userId: string, title: string, body: string) {
   await pool.query("INSERT INTO notifications(user_id,title,body) VALUES($1,$2,$3)", [userId, title, body]);
+}
+
+
+/**
+ * Funded-programme order guard. Runs inside the order transaction (row-locked) so plan
+ * limits are enforced atomically: account status, soft daily-loss lock, concurrent
+ * position cap and total volume cap. Non-prop accounts pass through untouched.
+ */
+async function propGuard(c: PoolClient, accountId: string, quantity: Decimal) {
+  const p = await c.query("SELECT * FROM prop_accounts WHERE trading_account_id=$1 FOR UPDATE", [accountId]);
+  if (!p.rowCount) return;
+  const prop = p.rows[0];
+  if (prop.status !== "active") throw new Error(`Funded account is ${prop.status}; new orders are disabled`);
+  if (prop.day_locked) throw new Error("Daily loss limit reached for today — new orders unlock on the next trading day");
+  const open = await c.query("SELECT COALESCE(SUM(quantity),0)::numeric AS vol, count(*)::int AS n FROM positions WHERE account_id=$1 AND status='open'", [accountId]);
+  const pending = await c.query("SELECT COALESCE(SUM(quantity),0)::numeric AS vol FROM orders WHERE account_id=$1 AND status='pending'", [accountId]);
+  if (open.rows[0].n >= prop.max_positions) throw new Error(`Plan limit: maximum ${prop.max_positions} concurrent positions`);
+  const totalVolume = Number(open.rows[0].vol) + Number(pending.rows[0].vol) + quantity.toNumber();
+  if (totalVolume > Number(prop.max_lots)) throw new Error(`Plan limit: maximum total volume is ${Number(prop.max_lots).toFixed(2)} lots`);
+}
+
+/** Counts a trading day for prop accounts the first time they trade on a UTC date. */
+async function bumpTradingDay(c: PoolClient, accountId: string) {
+  await c.query(
+    "UPDATE prop_accounts SET trading_days = trading_days + 1, last_trading_day = current_date WHERE trading_account_id=$1 AND (last_trading_day IS NULL OR last_trading_day <> current_date)",
+    [accountId]
+  );
 }
 
 export async function accountSnapshot(accountId: string) {
@@ -56,7 +84,7 @@ export async function placeDemoOrder(input: PlaceOrderInput) {
     const prior = await c.query("SELECT response FROM idempotency_keys WHERE account_id=$1 AND key=$2", [input.accountId, input.idempotencyKey]);
     if (prior.rowCount) return prior.rows[0].response;
 
-    const ar = await c.query("SELECT * FROM trading_accounts WHERE id=$1 AND user_id=$2 AND account_type='demo' AND status='active' FOR UPDATE", [input.accountId, input.userId]);
+    const ar = await c.query("SELECT * FROM trading_accounts WHERE id=$1 AND user_id=$2 AND account_type IN ('demo','prop') AND status='active' FOR UPDATE", [input.accountId, input.userId]);
     if (!ar.rowCount) throw new Error("Active demo account not found");
     const ir = await c.query("SELECT * FROM instruments WHERE symbol=$1 AND enabled=true", [input.symbol]);
     if (!ir.rowCount) throw new Error("Instrument unavailable");
@@ -83,6 +111,7 @@ export async function placeDemoOrder(input: PlaceOrderInput) {
       if (input.side === "sell" && orderType === "stop" && requested.gte(bid)) throw new Error(`Sell stop must be below the current bid (${quote.bid})`);
       if (input.side === "buy" && ((sl && sl.gte(requested)) || (tp && tp.lte(requested)))) throw new Error("For a buy, stop-loss must be below entry and take-profit above entry");
       if (input.side === "sell" && ((sl && sl.lte(requested)) || (tp && tp.gte(requested)))) throw new Error("For a sell, stop-loss must be above entry and take-profit below entry");
+      await propGuard(c, input.accountId, qty);
       const ord = await c.query(
         "INSERT INTO orders(account_id,instrument,side,order_type,quantity,requested_price,stop_loss,take_profit,status,idempotency_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'pending',$9) RETURNING *",
         [input.accountId, input.symbol, input.side, orderType, qty.toString(), requested.toString(), input.stopLoss || null, input.takeProfit || null, input.idempotencyKey]
@@ -108,6 +137,7 @@ export async function placeDemoOrder(input: PlaceOrderInput) {
     for (const p of open.rows) used = used.plus(requiredMargin(D(p.entry_price).mul(p.quantity).mul(p.contract_size), ar.rows[0].leverage));
     if (bal.minus(used).lt(margin)) throw new Error("Insufficient free margin");
 
+    await propGuard(c, input.accountId, qty);
     const ord = await c.query(
       "INSERT INTO orders(account_id,instrument,side,order_type,quantity,requested_price,stop_loss,take_profit,status,fill_price,idempotency_key,filled_at) VALUES($1,$2,$3,'market',$4,$5,$6,$7,'filled',$5,$8,now()) RETURNING *",
       [input.accountId, input.symbol, input.side, qty.toString(), fill.toString(), input.stopLoss || null, input.takeProfit || null, input.idempotencyKey]
@@ -116,6 +146,7 @@ export async function placeDemoOrder(input: PlaceOrderInput) {
       "INSERT INTO positions(account_id,order_id,instrument,side,quantity,entry_price,stop_loss,take_profit) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
       [input.accountId, ord.rows[0].id, input.symbol, input.side, qty.toString(), fill.toString(), input.stopLoss || null, input.takeProfit || null]
     );
+    await bumpTradingDay(c, input.accountId);
     const response = { order: ord.rows[0], position: pos.rows[0], execution: "paper" };
     await c.query("INSERT INTO idempotency_keys(account_id,key,response) VALUES($1,$2,$3)", [input.accountId, input.idempotencyKey, JSON.stringify(response)]);
     await c.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'demo.order.filled','order',$2,$3)", [
@@ -149,10 +180,11 @@ export async function fillPendingOrders() {
       await transaction(async (c) => {
         const ord = await c.query("SELECT * FROM orders WHERE id=$1 AND status='pending' FOR UPDATE", [o.id]);
         if (!ord.rowCount) return;
-        const ar = await c.query("SELECT * FROM trading_accounts WHERE id=$1 AND account_type='demo' AND status='active'", [o.account_id]);
+        const ar = await c.query("SELECT * FROM trading_accounts WHERE id=$1 AND account_type IN ('demo','prop') AND status='active'", [o.account_id]);
         if (!ar.rowCount) return;
         const ir = await c.query("SELECT * FROM instruments WHERE symbol=$1", [o.instrument]);
         const qty = D(o.quantity);
+        await propGuard(c, o.account_id, qty);
         const notional = D(fillPrice).mul(qty).mul(ir.rows[0].contract_size);
         const margin = requiredMargin(notional, ar.rows[0].leverage);
         const snap = await c.query("SELECT COALESCE(SUM(amount),0)::text AS balance FROM ledger_entries WHERE account_id=$1", [o.account_id]);
@@ -175,6 +207,7 @@ export async function fillPendingOrders() {
         await c.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'demo.order.filled','order',$2,$3)", [
           ar.rows[0].user_id, o.id, JSON.stringify({ symbol: o.instrument, side: o.side, type: o.order_type, fill: fillPrice!.toString(), trigger: "pending" }),
         ]);
+        await bumpTradingDay(c, o.account_id);
         await c.query("INSERT INTO notifications(user_id,title,body) VALUES($1,$2,$3)", [
           ar.rows[0].user_id, "Pending order filled", `${o.order_type === "limit" ? "Limit" : "Stop"} ${o.side} ${qty.toString()} ${o.instrument} filled at ${fillPrice!.toString()}.`,
         ]);
@@ -187,7 +220,7 @@ export async function fillPendingOrders() {
 
 export async function cancelDemoOrder(userId: string, accountId: string, orderId: string) {
   return transaction(async (c) => {
-    const a = await c.query("SELECT id FROM trading_accounts WHERE id=$1 AND user_id=$2 AND account_type='demo'", [accountId, userId]);
+    const a = await c.query("SELECT id FROM trading_accounts WHERE id=$1 AND user_id=$2 AND account_type IN ('demo','prop')", [accountId, userId]);
     if (!a.rowCount) throw new Error("Demo account not found");
     const o = await c.query("SELECT * FROM orders WHERE id=$1 AND account_id=$2 AND status='pending' FOR UPDATE", [orderId, accountId]);
     if (!o.rowCount) throw new Error("Pending order not found");
@@ -232,7 +265,7 @@ export async function modifyPositionProtection(userId: string, accountId: string
 
 export async function closeDemoPosition(userId: string, accountId: string, positionId: string, reason = "manual") {
   return transaction(async (c) => {
-    const a = await c.query("SELECT id FROM trading_accounts WHERE id=$1 AND user_id=$2 AND account_type='demo'", [accountId, userId]);
+    const a = await c.query("SELECT id FROM trading_accounts WHERE id=$1 AND user_id=$2 AND account_type IN ('demo','prop')", [accountId, userId]);
     if (!a.rowCount) throw new Error("Demo account not found");
     const p = await c.query(
       "SELECT p.*,i.contract_size,q.bid,q.ask FROM positions p JOIN instruments i ON i.symbol=p.instrument JOIN market_quotes q ON q.instrument=p.instrument WHERE p.id=$1 AND p.account_id=$2 AND p.status='open' AND q.received_at>now()-interval '60 seconds' AND q.execution_ready=true FOR UPDATE",

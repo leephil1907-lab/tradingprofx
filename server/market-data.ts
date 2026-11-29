@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { pool } from "./db.js";
 import { closeDemoPosition, fillPendingOrders } from "./engine/trading.js";
+import { evaluateActivePropAccounts } from "./engine/prop.js";
 
 export const marketBus = new EventEmitter();
 
@@ -236,6 +237,9 @@ async function poll() {
       await triggerProtectiveOrders(row.instrument, Number(row.bid), Number(row.ask));
     }
     await fillPendingOrders();
+    // Funded-programme rules are evaluated server-side on every poll: day rollovers,
+    // soft daily-loss locks, drawdown breaches and evaluation passes.
+    await evaluateActivePropAccounts();
   } catch (error) {
     console.error("Market poll error", error instanceof Error ? error.message : error);
   } finally {

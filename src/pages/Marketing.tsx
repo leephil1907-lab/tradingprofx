@@ -127,6 +127,33 @@ export function LandingPage() {
       </section>
 
       <section className="section">
+        <div className="feature-card" style={{ background: "linear-gradient(120deg,#101820,#1d1a10)", border: "1px solid #6b5730", padding: 34 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 24, flexWrap: "wrap", alignItems: "center" }}>
+            <div style={{ maxWidth: 620 }}>
+              <div className="eyebrow" style={{ color: "#e8c47c" }}>FUNDED TRADER PROGRAMME</div>
+              <h2 style={{ font: "800 26px Manrope", letterSpacing: "-1px", margin: "10px 0 10px" }}>Trade our capital, keep 80% of the profit</h2>
+              <p style={{ fontSize: 12.5, color: "#93a1ad", lineHeight: 1.8, margin: 0 }}>
+                Evaluation and instant-funding accounts from $10,000 to $50,000 with static drawdown, server-enforced risk limits,
+                a trader dashboard and payouts you can request any time.
+              </p>
+              <div style={{ display: "flex", gap: 10, marginTop: 18, flexWrap: "wrap" }}>
+                <Link to="/funded-trader"><Button>Explore the programme <ArrowRight size={14} /></Button></Link>
+                <Link to="/challenges"><Button variant="outline">See challenges</Button></Link>
+              </div>
+            </div>
+            <div className="grid-2" style={{ gap: 10, minWidth: 280 }}>
+              {[["80%", "Profit split"], ["Static", "Drawdown model"], ["Anytime", "Payout requests"], ["$10K–$50K", "Account sizes"]].map(([v, l]) => (
+                <div key={l} style={{ padding: "14px 16px", background: "#0c1319", border: "1px solid #1d2832", borderRadius: 10 }}>
+                  <div style={{ font: "800 17px Manrope", color: "#e8c47c" }}>{v}</div>
+                  <div style={{ fontSize: 9, letterSpacing: "1px", textTransform: "uppercase", color: "#71808c", marginTop: 4 }}>{l}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="section">
         <div className="feature-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 20, flexWrap: "wrap", background: "linear-gradient(120deg,#101820,#16241a)" }}>
           <div>
             <h3 style={{ font: "800 22px Manrope", margin: 0 }}>Start with a $10,000 demo account</h3>

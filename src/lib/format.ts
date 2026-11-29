@@ -15,7 +15,11 @@ export function fmtMoney(v: number | string | null | undefined, digits = 2): str
 export function fmtSigned(v: number | string | null | undefined, digits = 2): string {
   const n = Number(v);
   if (!Number.isFinite(n)) return "—";
-  return `${n >= 0 ? "+" : ""}${n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+  const fixed = Number(n.toFixed(digits));
+  if (Math.abs(fixed) < Math.pow(10, -digits)) {
+    return (0).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+  return `${fixed > 0 ? "+" : ""}${fixed.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
 
 export function fmtPrice(v: number | string | null | undefined, digits = 5): string {

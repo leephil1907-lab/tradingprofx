@@ -8,6 +8,7 @@ import { hashPassword, issueToken, recordAudit, requireAdmin, requireAuth, verif
 import { accountSnapshot, cancelDemoOrder, closeDemoPosition, modifyPositionProtection, notifyUser, placeDemoOrder } from "./engine/trading.js";
 import { runSmaBacktest } from "./engine/backtest.js";
 import { getCandles, getQuotes, marketStatus } from "./market-data.js";
+import * as prop from "./engine/prop.js";
 
 const registerSchema = z.object({
   email: z.string().email().max(254),
@@ -34,12 +35,26 @@ function providerSignature(ref: string) {
   return crypto.createHmac("sha256", PAYMENT_WEBHOOK_SECRET).update(ref).digest("hex");
 }
 
-/** Credits a pending deposit after verifying the provider signature (same path used by real PSP webhooks). */
-async function confirmDeposit(providerRef: string, signature: string): Promise<{ ok: boolean; error?: string }> {
+function signatureValid(providerRef: string, signature: string): boolean {
   const expected = providerSignature(providerRef);
-  if (signature.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) {
-    return { ok: false, error: "Invalid provider signature" };
-  }
+  return signature.length === expected.length && crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+}
+
+/**
+ * Dispatches a signature-verified provider callback to the right product: funding
+ * deposits and challenge purchases share the same HMAC verification path.
+ */
+async function confirmPayment(providerRef: string, signature: string): Promise<{ ok: boolean; error?: string }> {
+  if (!signatureValid(providerRef, signature)) return { ok: false, error: "Invalid provider signature" };
+  const deposit = await pool.query("SELECT 1 FROM funding_requests WHERE provider_ref=$1", [providerRef]);
+  if (deposit.rowCount) return confirmDeposit(providerRef);
+  const purchase = await pool.query("SELECT 1 FROM challenge_purchases WHERE provider_ref=$1", [providerRef]);
+  if (purchase.rowCount) return prop.confirmPurchase(providerRef);
+  return { ok: false, error: "Unknown payment reference" };
+}
+
+/** Credits a pending deposit (called only after signature verification). */
+async function confirmDeposit(providerRef: string): Promise<{ ok: boolean; error?: string }> {
   return transaction(async (c) => {
     const f = await c.query("SELECT * FROM funding_requests WHERE provider_ref=$1 AND direction='deposit' FOR UPDATE", [providerRef]);
     if (!f.rowCount) return { ok: false, error: "Unknown payment reference" };
@@ -218,7 +233,9 @@ export async function routes(app: FastifyInstance) {
     const key = req.headers["idempotency-key"];
     if (typeof key !== "string" || key.length < 8 || key.length > 128) return reply.code(400).send({ error: "A valid Idempotency-Key header is required" });
     try {
-      return await placeDemoOrder({ ...p.data, userId: u.id, idempotencyKey: key });
+      const result = await placeDemoOrder({ ...p.data, userId: u.id, idempotencyKey: key });
+      const propReport = await prop.evaluateAndReport(p.data.accountId).catch(() => null);
+      return { ...result, prop: propReport };
     } catch (e) {
       return reply.code(422).send({ error: e instanceof Error ? e.message : "Order rejected" });
     }
@@ -238,7 +255,9 @@ export async function routes(app: FastifyInstance) {
     const p = z.object({ accountId: z.string().uuid() }).safeParse(req.body);
     if (!p.success) return reply.code(400).send({ error: "accountId is required" });
     try {
-      return await closeDemoPosition(u.id, p.data.accountId, (req.params as any).id);
+      const result = await closeDemoPosition(u.id, p.data.accountId, (req.params as any).id);
+      const propReport = await prop.evaluateAndReport(p.data.accountId).catch(() => null);
+      return { ...result, prop: propReport };
     } catch (e) {
       return reply.code(422).send({ error: e instanceof Error ? e.message : "Close rejected" });
     }
@@ -315,14 +334,14 @@ export async function routes(app: FastifyInstance) {
     await recordAudit(u.id, "payment.checkout.created", "funding_request", r.rows[0].id, { amount: p.data.amount, method: p.data.method, ref });
     // Demo payment provider: confirms through the same signature-verified webhook path after a short delay.
     setTimeout(() => {
-      void confirmDeposit(ref, providerSignature(ref)).catch((error) => app.log.error(error));
+      void confirmPayment(ref, providerSignature(ref)).catch((error) => app.log.error(error));
     }, 4000);
     return reply.code(201).send({ ...r.rows[0], note: "Demo payment provider will confirm this transaction in a few seconds via the verified webhook path." });
   });
   app.post("/v1/payments/webhook", async (req, reply) => {
     const p = z.object({ ref: z.string().min(4), signature: z.string().min(10) }).safeParse(req.body);
     if (!p.success) return reply.code(400).send({ error: "Invalid webhook payload" });
-    const result = await confirmDeposit(p.data.ref, p.data.signature);
+    const result = await confirmPayment(p.data.ref, p.data.signature);
     if (!result.ok) return reply.code(400).send({ error: result.error });
     return { ok: true };
   });
@@ -697,5 +716,208 @@ export async function routes(app: FastifyInstance) {
       [limit]
     );
     return r.rows;
+  });
+
+  // ------------------------------------------------------------------ funded programme (prop trading)
+  app.get("/v1/prop/plans", async () => ({ plans: await prop.listPlans(true) }));
+
+  app.post("/v1/prop/checkout", { preHandler: requireAuth }, async (req, reply) => {
+    const u = (req as any).user;
+    const p = z.object({ planId: z.string().uuid(), method: z.enum(["card", "bank", "crypto", "ewallet"]).default("card") }).safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "Invalid checkout request" });
+    try {
+      const { purchase, plan } = await prop.purchasePlan(u.id, p.data.planId, p.data.method);
+      await recordAudit(u.id, "prop.purchase.created", "challenge_purchase", purchase.id, { plan: plan.code, amount: purchase.amount });
+      // Demo provider confirms through the same signature-verified webhook path as deposits.
+      setTimeout(() => {
+        void confirmPayment(purchase.provider_ref, providerSignature(purchase.provider_ref)).catch((error) => app.log.error(error));
+      }, 4000);
+      return reply.code(201).send({
+        purchase,
+        plan: { code: plan.code, name: plan.name, phase: plan.phase, accountSize: plan.account_size },
+        note: "Demo payment provider will confirm this purchase in a few seconds via the verified webhook path.",
+      });
+    } catch (e) {
+      return reply.code(422).send({ error: e instanceof Error ? e.message : "Checkout failed" });
+    }
+  });
+
+  app.get("/v1/prop/purchases", { preHandler: requireAuth }, async (req) => ({ purchases: await prop.listPurchases((req as any).user.id) }));
+  app.get("/v1/prop/accounts", { preHandler: requireAuth }, async (req) => ({ accounts: await prop.listPropAccounts((req as any).user.id) }));
+
+  app.get("/v1/prop/accounts/:id", { preHandler: requireAuth }, async (req, reply) => {
+    try {
+      return await prop.getPropAccount((req as any).user.id, (req.params as any).id);
+    } catch (e) {
+      return reply.code(404).send({ error: e instanceof Error ? e.message : "Not found" });
+    }
+  });
+
+  app.get("/v1/prop/accounts/:id/analytics", { preHandler: requireAuth }, async (req, reply) => {
+    try {
+      return await prop.getAnalytics((req as any).user.id, (req.params as any).id);
+    } catch (e) {
+      return reply.code(404).send({ error: e instanceof Error ? e.message : "Not found" });
+    }
+  });
+
+  app.get("/v1/prop/accounts/:id/events", { preHandler: requireAuth }, async (req, reply) => {
+    const u = (req as any).user;
+    const own = await pool.query("SELECT 1 FROM prop_accounts WHERE id=$1 AND user_id=$2", [(req.params as any).id, u.id]);
+    if (!own.rowCount) return reply.code(404).send({ error: "Funded account not found" });
+    const r = await pool.query("SELECT id,kind,severity,details,created_at FROM risk_events WHERE prop_account_id=$1 ORDER BY created_at DESC LIMIT 60", [(req.params as any).id]);
+    return r.rows;
+  });
+
+  app.post("/v1/prop/accounts/:id/payouts", { preHandler: requireAuth }, async (req, reply) => {
+    const u = (req as any).user;
+    const p = z.object({ amount: z.string().regex(/^\d+(\.\d{1,2})?$/), method: z.enum(["crypto", "bank", "card", "ewallet"]).default("crypto") }).safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "Invalid payout request" });
+    try {
+      return reply.code(201).send(await prop.requestPayout(u.id, (req.params as any).id, p.data.amount, p.data.method));
+    } catch (e) {
+      return reply.code(422).send({ error: e instanceof Error ? e.message : "Payout rejected" });
+    }
+  });
+
+  app.get("/v1/prop/payouts", { preHandler: requireAuth }, async (req) => ({ payouts: await prop.listPayouts((req as any).user.id) }));
+
+  app.get("/v1/prop/journal", { preHandler: requireAuth }, async (req) => ({ entries: await prop.listJournal((req as any).user.id) }));
+
+  app.post("/v1/prop/journal", { preHandler: requireAuth }, async (req, reply) => {
+    const u = (req as any).user;
+    const p = z.object({
+      title: z.string().trim().min(2).max(160),
+      body: z.string().max(10000).default(""),
+      accountId: z.string().uuid().nullable().optional(),
+      positionId: z.string().uuid().nullable().optional(),
+      tags: z.array(z.string().trim().min(1).max(24)).max(8).default([]),
+    }).safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "Invalid journal entry" });
+    try {
+      return reply.code(201).send(await prop.createJournal(u.id, p.data));
+    } catch (e) {
+      return reply.code(422).send({ error: e instanceof Error ? e.message : "Could not save entry" });
+    }
+  });
+
+  app.patch("/v1/prop/journal/:id", { preHandler: requireAuth }, async (req, reply) => {
+    const u = (req as any).user;
+    const p = z.object({ title: z.string().trim().min(2).max(160).optional(), body: z.string().max(10000).optional(), tags: z.array(z.string().trim().min(1).max(24)).max(8).optional() }).safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "Invalid journal update" });
+    try {
+      return await prop.updateJournal(u.id, (req.params as any).id, p.data);
+    } catch (e) {
+      return reply.code(404).send({ error: e instanceof Error ? e.message : "Not found" });
+    }
+  });
+
+  app.delete("/v1/prop/journal/:id", { preHandler: requireAuth }, async (req, reply) => {
+    try {
+      return await prop.deleteJournal((req as any).user.id, (req.params as any).id);
+    } catch (e) {
+      return reply.code(404).send({ error: e instanceof Error ? e.message : "Not found" });
+    }
+  });
+
+  // ------------------------------------------------------------------ admin: funded programme
+  app.get("/v1/admin/prop/overview", { preHandler: requireAdmin }, async () => prop.propAdminOverview());
+  app.get("/v1/admin/prop/plans", { preHandler: requireAdmin }, async () => ({ plans: await prop.listPlans(false) }));
+
+  const planSchema = z.object({
+    code: z.string().trim().min(3).max(40).optional(),
+    name: z.string().trim().min(3).max(80).optional(),
+    phase: z.enum(["evaluation", "instant"]).optional(),
+    account_size: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+    price: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+    profit_target: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+    max_daily_loss: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+    daily_loss_type: z.enum(["soft", "hard"]).optional(),
+    max_drawdown: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+    drawdown_type: z.enum(["static", "trailing"]).optional(),
+    min_trading_days: z.number().int().min(0).max(30).optional(),
+    consistency_pct: z.string().regex(/^\d+(\.\d{1,2})?$/).nullable().optional(),
+    max_lots: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+    max_positions: z.number().int().min(1).max(100).optional(),
+    profit_split_pct: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+    payout_frequency: z.enum(["anytime", "daily", "weekly"]).optional(),
+    min_payout: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+    live_eligibility_payouts: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+    enabled: z.boolean().optional(),
+    sort: z.number().int().min(0).max(1000).optional(),
+  });
+
+  app.post("/v1/admin/prop/plans", { preHandler: requireAdmin }, async (req, reply) => {
+    const admin = (req as any).user;
+    const p = planSchema.safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "Invalid plan", details: p.error.flatten() });
+    if (!p.data.code || !p.data.name || !p.data.account_size || !p.data.price) return reply.code(400).send({ error: "code, name, account_size and price are required" });
+    try {
+      const r = await pool.query(
+        `INSERT INTO challenge_plans(code,name,phase,account_size,price,profit_target,max_daily_loss,daily_loss_type,max_drawdown,drawdown_type,min_trading_days,consistency_pct,max_lots,max_positions,profit_split_pct,payout_frequency,min_payout,live_eligibility_payouts,enabled,sort)
+         VALUES($1,$2,COALESCE($3,'evaluation'),$4,$5,COALESCE($6,0),COALESCE($7,0),COALESCE($8,'soft'),COALESCE($9,0),COALESCE($10,'static'),COALESCE($11,0),$12,COALESCE($13,5),COALESCE($14,10),COALESCE($15,80),COALESCE($16,'anytime'),COALESCE($17,100),COALESCE($18,12000),COALESCE($19,true),COALESCE($20,99)) RETURNING *`,
+        [p.data.code.toUpperCase(), p.data.name, p.data.phase ?? null, p.data.account_size, p.data.price, p.data.profit_target ?? null, p.data.max_daily_loss ?? null, p.data.daily_loss_type ?? null, p.data.max_drawdown ?? null, p.data.drawdown_type ?? null, p.data.min_trading_days ?? null, p.data.consistency_pct ?? null, p.data.max_lots ?? null, p.data.max_positions ?? null, p.data.profit_split_pct ?? null, p.data.payout_frequency ?? null, p.data.min_payout ?? null, p.data.live_eligibility_payouts ?? null, p.data.enabled ?? null, p.data.sort ?? null]
+      );
+      await recordAudit(admin.id, "admin.prop.plan.created", "challenge_plan", r.rows[0].id, { code: p.data.code });
+      return reply.code(201).send(r.rows[0]);
+    } catch (e: any) {
+      if (e.code === "23505") return reply.code(409).send({ error: "A plan with this code already exists" });
+      throw e;
+    }
+  });
+
+  app.patch("/v1/admin/prop/plans/:id", { preHandler: requireAdmin }, async (req, reply) => {
+    const admin = (req as any).user;
+    const p = planSchema.safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "Invalid plan update", details: p.error.flatten() });
+    const current = await pool.query("SELECT * FROM challenge_plans WHERE id=$1", [(req.params as any).id]);
+    if (!current.rowCount) return reply.code(404).send({ error: "Plan not found" });
+    const cur = current.rows[0];
+    const d = p.data;
+    const r = await pool.query(
+      `UPDATE challenge_plans SET code=$1,name=$2,phase=$3,account_size=$4,price=$5,profit_target=$6,max_daily_loss=$7,daily_loss_type=$8,max_drawdown=$9,drawdown_type=$10,min_trading_days=$11,consistency_pct=$12,max_lots=$13,max_positions=$14,profit_split_pct=$15,payout_frequency=$16,min_payout=$17,live_eligibility_payouts=$18,enabled=$19,sort=$20 WHERE id=$21 RETURNING *`,
+      [
+        d.code ? d.code.toUpperCase() : cur.code, d.name ?? cur.name, d.phase ?? cur.phase, d.account_size ?? cur.account_size, d.price ?? cur.price,
+        d.profit_target ?? cur.profit_target, d.max_daily_loss ?? cur.max_daily_loss, d.daily_loss_type ?? cur.daily_loss_type,
+        d.max_drawdown ?? cur.max_drawdown, d.drawdown_type ?? cur.drawdown_type, d.min_trading_days ?? cur.min_trading_days,
+        d.consistency_pct === undefined ? cur.consistency_pct : d.consistency_pct, d.max_lots ?? cur.max_lots, d.max_positions ?? cur.max_positions,
+        d.profit_split_pct ?? cur.profit_split_pct, d.payout_frequency ?? cur.payout_frequency, d.min_payout ?? cur.min_payout,
+        d.live_eligibility_payouts ?? cur.live_eligibility_payouts, d.enabled ?? cur.enabled, d.sort ?? cur.sort, cur.id,
+      ]
+    );
+    await recordAudit(admin.id, "admin.prop.plan.updated", "challenge_plan", cur.id, d);
+    return r.rows[0];
+  });
+
+  app.get("/v1/admin/prop/accounts", { preHandler: requireAdmin }, async (req) => {
+    const q = req.query as { status?: string; phase?: string; search?: string };
+    return { accounts: await prop.listPropAccountsForAdmin({ status: q.status, phase: q.phase, search: q.search }) };
+  });
+
+  app.post("/v1/admin/prop/accounts/:id/action", { preHandler: requireAdmin }, async (req, reply) => {
+    const admin = (req as any).user;
+    const p = z.object({ action: z.enum(["evaluate", "pass", "fail", "reset"]) }).safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "Invalid action" });
+    try {
+      return await prop.adminPropAction(admin.id, (req.params as any).id, p.data.action);
+    } catch (e) {
+      return reply.code(422).send({ error: e instanceof Error ? e.message : "Action failed" });
+    }
+  });
+
+  app.get("/v1/admin/prop/payouts", { preHandler: requireAdmin }, async (req) => {
+    const q = req.query as { status?: string };
+    return { payouts: await prop.listPayoutsForAdmin(q.status) };
+  });
+
+  app.post("/v1/admin/prop/payouts/:id/review", { preHandler: requireAdmin }, async (req, reply) => {
+    const admin = (req as any).user;
+    const p = z.object({ decision: z.enum(["approved", "rejected"]), note: z.string().max(500).optional() }).safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "Invalid decision" });
+    try {
+      return await prop.reviewPayout(admin.id, (req.params as any).id, p.data.decision, p.data.note);
+    } catch (e) {
+      return reply.code(422).send({ error: e instanceof Error ? e.message : "Review failed" });
+    }
   });
 }

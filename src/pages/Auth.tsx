@@ -24,6 +24,7 @@ function AuthShell({ children, title, subtitle, footer }: { children: React.Reac
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const next = new URLSearchParams(window.location.search).get("next");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,7 +36,7 @@ export function LoginPage() {
     try {
       await login(email, password);
       toast("success", "Welcome back", "You are signed in to your workspace.");
-      navigate("/app");
+      navigate(next && next.startsWith("/") ? next : "/app");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign in failed");
     } finally {
@@ -62,6 +63,7 @@ export function RegisterPage() {
   const { register } = useAuth();
   const navigate = useNavigate();
   const params = new URLSearchParams(window.location.search);
+  const next = params.get("next");
   const [form, setForm] = useState({ email: "", password: "", displayName: "", ref: params.get("ref") || "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -72,7 +74,7 @@ export function RegisterPage() {
     try {
       await register(form.email, form.password, form.displayName, form.ref || undefined);
       toast("success", "Account created", "Your $10,000 demo account is ready.");
-      navigate("/app");
+      navigate(next && next.startsWith("/") ? next : "/app");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed");
     } finally {

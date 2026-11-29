@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Activity, CreditCard, FileCheck2, Search, ShieldCheck, Users } from "lucide-react";
-import { Badge, Button, EmptyState, Field, Input, Modal, Select, Spinner, Tabs, Textarea, statusTone } from "../../components/UI";
+import { Badge, Button, EmptyState, Field, Input, Modal, Select, Spinner, Tabs, Textarea, cls, statusTone } from "../../components/UI";
 import { get, patch, post, type FundingRequest, type KycSubmission, type Ticket, type TicketMessage } from "../../api";
 import { fmtDateTime, fmtMoney, fmtNum, timeAgo } from "../../lib/format";
 import { toast } from "../../lib/store";
@@ -691,6 +691,406 @@ export function AdminAudit() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- funded programme */
+
+const emptyPlan = {
+  code: "", name: "", phase: "evaluation", account_size: "10000", price: "99",
+  profit_target: "1000", max_daily_loss: "300", daily_loss_type: "soft",
+  max_drawdown: "500", drawdown_type: "static", min_trading_days: 0, consistency_pct: "",
+  max_lots: "5", max_positions: 10, profit_split_pct: "80", payout_frequency: "anytime",
+  min_payout: "200", live_eligibility_payouts: "12000", enabled: true, sort: 99,
+};
+
+export function AdminProp() {
+  const [tab, setTab] = useState("overview");
+  const [overview, setOverview] = useState<any>(null);
+  const [plans, setPlans] = useState<any[]>([]);
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [payouts, setPayouts] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editingPlan, setEditingPlan] = useState<any>(null);
+  const [planForm, setPlanForm] = useState<any>(emptyPlan);
+  const [accountFilter, setAccountFilter] = useState({ status: "", phase: "", search: "" });
+  const [payoutFilter, setPayoutFilter] = useState("pending");
+  const [reviewing, setReviewing] = useState<any>(null);
+  const [reviewNote, setReviewNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [o, pl, pa, py] = await Promise.all([
+        get<any>("/v1/admin/prop/overview"),
+        get<{ plans: any[] }>("/v1/admin/prop/plans"),
+        get<{ accounts: any[] }>(`/v1/admin/prop/accounts?status=${accountFilter.status}&phase=${accountFilter.phase}&search=${encodeURIComponent(accountFilter.search)}`),
+        get<{ payouts: any[] }>(`/v1/admin/prop/payouts${payoutFilter ? `?status=${payoutFilter}` : ""}`),
+      ]);
+      setOverview(o);
+      setPlans(pl.plans);
+      setAccounts(pa.accounts);
+      setPayouts(py.payouts);
+    } catch {
+      /* ignore */
+    } finally {
+      setLoading(false);
+    }
+  }, [accountFilter.status, accountFilter.phase, accountFilter.search, payoutFilter]);
+
+  useEffect(() => {
+    const t = setTimeout(() => void load(), 200);
+    return () => clearTimeout(t);
+  }, [load]);
+  useEffect(() => {
+    const t = setInterval(() => void load(), 20000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  const accountAction = async (id: string, action: string) => {
+    setBusy(true);
+    try {
+      const res = await post<any>(`/v1/admin/prop/accounts/${id}/action`, { action });
+      toast("success", `Action: ${action}`, res?.transitions?.length ? `Transitions: ${res.transitions.join(", ")}` : "Applied and logged to the audit trail.");
+      await load();
+    } catch (e) {
+      toast("error", "Action failed", e instanceof Error ? e.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const savePlan = async () => {
+    setBusy(true);
+    try {
+      const payload: any = {
+        ...planForm,
+        min_trading_days: Number(planForm.min_trading_days),
+        max_positions: Number(planForm.max_positions),
+        sort: Number(planForm.sort),
+        consistency_pct: planForm.consistency_pct === "" ? null : planForm.consistency_pct,
+      };
+      if (editingPlan?.id) {
+        delete payload.code;
+        await patch(`/v1/admin/prop/plans/${editingPlan.id}`, payload);
+        toast("success", "Plan updated", "New accounts use the updated rules.");
+      } else {
+        await post("/v1/admin/prop/plans", payload);
+        toast("success", "Plan created", "The plan is live on the public challenges page.");
+      }
+      setEditingPlan(null);
+      await load();
+    } catch (e) {
+      toast("error", "Could not save plan", e instanceof Error ? e.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reviewPayout = async (id: string, decision: "approved" | "rejected") => {
+    setBusy(true);
+    try {
+      const res = await post<any>(`/v1/admin/prop/payouts/${id}/review`, { decision, note: reviewNote || undefined });
+      toast("success", `Payout ${decision}`, res?.providerRef ? `Paid with reference ${res.providerRef} (trader receives ${fmtMoney(res.traderAmount)}).` : "The trader has been notified.");
+      setReviewing(null);
+      setReviewNote("");
+      await load();
+    } catch (e) {
+      toast("error", "Review failed", e instanceof Error ? e.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const accountStatusTone = (status: string) =>
+    status === "active" ? "green" : status === "breached" || status === "failed" ? "red" : "amber";
+
+  return (
+    <div>
+      <div className="page-head">
+        <div>
+          <div className="eyebrow">FUNDED PROGRAMME</div>
+          <h1>Prop trading administration</h1>
+          <p>Plans, challenge accounts, risk outcomes and payout review — every action is audited.</p>
+        </div>
+        <Button size="sm" onClick={() => { setEditingPlan({}); setPlanForm(emptyPlan); }}>New plan</Button>
+      </div>
+
+      <Tabs
+        active={tab}
+        onChange={setTab}
+        tabs={[
+          { id: "overview", label: "Overview" },
+          { id: "plans", label: `Plans (${plans.length})` },
+          { id: "accounts", label: `Accounts (${accounts.length})` },
+          { id: "payouts", label: `Payouts (${payouts.length})` },
+        ]}
+      />
+
+      {loading && !overview ? <Spinner /> : null}
+
+      {tab === "overview" && overview ? (
+        <>
+          <section className="stat-grid">
+            <article className="stat-card">
+              <div className="stat-top"><span>Challenge purchases</span></div>
+              <div className="stat-value">{overview.purchases.paid}</div>
+              <div className="stat-foot muted">revenue {fmtMoney(overview.purchases.revenue)}</div>
+            </article>
+            <article className="stat-card">
+              <div className="stat-top"><span>Pending payouts</span></div>
+              <div className="stat-value">{overview.payouts.pending}</div>
+              <div className="stat-foot muted">paid to traders {fmtMoney(overview.payouts.paid_trader)}</div>
+            </article>
+            <article className="stat-card">
+              <div className="stat-top"><span>Accounts by phase</span></div>
+              <div className="stat-value" style={{ fontSize: 17 }}>
+                {(overview.accounts || []).map((a: any) => `${a.phase}:${a.count}`).join(" · ") || "—"}
+              </div>
+              <div className="stat-foot muted">active and historical</div>
+            </article>
+            <article className="stat-card">
+              <div className="stat-top"><span>Risk events (7d)</span></div>
+              <div className="stat-value">{overview.recentRiskEvents.reduce((s: number, e: any) => s + e.count, 0)}</div>
+              <div className="stat-foot muted">{overview.recentRiskEvents.slice(0, 2).map((e: any) => `${e.kind}:${e.count}`).join(" · ") || "none"}</div>
+            </article>
+          </section>
+          <div className="panel">
+            <div className="panel-heading"><div><h2>Accounts by status</h2><p>Live snapshot of the funded programme</p></div></div>
+            <div className="table-wrap" style={{ marginTop: 10 }}>
+              <table className="data-table">
+                <thead><tr><th>Phase</th><th>Status</th><th className="num">Accounts</th></tr></thead>
+                <tbody>
+                  {(overview.accounts || []).map((a: any) => (
+                    <tr key={`${a.phase}-${a.status}`}>
+                      <td><Badge tone={a.phase === "funded" ? "green" : "blue"}>{a.phase}</Badge></td>
+                      <td><Badge tone={accountStatusTone(a.status) as never}>{a.status}</Badge></td>
+                      <td className="num">{a.count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : null}
+
+      {tab === "plans" ? (
+        <div className="panel">
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr><th>Code</th><th>Name</th><th>Phase</th><th className="num">Size</th><th className="num">Price</th><th className="num">Target</th><th className="num">DLL</th><th className="num">DD</th><th className="num">Split</th><th>Enabled</th><th></th></tr>
+              </thead>
+              <tbody>
+                {plans.map((p) => (
+                  <tr key={p.id}>
+                    <td><span className="mono">{p.code}</span></td>
+                    <td><b>{p.name}</b></td>
+                    <td><Badge tone={p.phase === "instant" ? "amber" : "blue"}>{p.phase}</Badge></td>
+                    <td className="num">{fmtMoney(p.account_size, 0)}</td>
+                    <td className="num">{fmtMoney(p.price, 0)}</td>
+                    <td className="num">{p.profit_target > 0 ? fmtMoney(p.profit_target, 0) : "—"}</td>
+                    <td className="num">{fmtMoney(p.max_daily_loss, 0)} <span style={{ color: "#71808c" }}>({p.daily_loss_type})</span></td>
+                    <td className="num">{fmtMoney(p.max_drawdown, 0)} <span style={{ color: "#71808c" }}>({p.drawdown_type})</span></td>
+                    <td className="num">{fmtNum(p.profit_split_pct, 0)}%</td>
+                    <td><Badge tone={p.enabled ? "green" : "red"}>{p.enabled ? "on" : "off"}</Badge></td>
+                    <td>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setEditingPlan(p);
+                          setPlanForm({
+                            ...p,
+                            account_size: String(p.account_size), price: String(p.price),
+                            profit_target: String(p.profit_target), max_daily_loss: String(p.max_daily_loss),
+                            max_drawdown: String(p.max_drawdown), consistency_pct: p.consistency_pct === null ? "" : String(p.consistency_pct),
+                            max_lots: String(p.max_lots), profit_split_pct: String(p.profit_split_pct),
+                            min_payout: String(p.min_payout), live_eligibility_payouts: String(p.live_eligibility_payouts),
+                          });
+                        }}
+                      >
+                        Edit
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {tab === "accounts" ? (
+        <>
+          <div style={{ display: "flex", gap: 10, marginBottom: 12, flexWrap: "wrap" }}>
+            <Select value={accountFilter.status} onChange={(e) => setAccountFilter({ ...accountFilter, status: e.target.value })} style={{ width: 150 }}>
+              <option value="">All statuses</option>
+              {["active", "breached", "failed", "passed", "completed"].map((s) => <option key={s} value={s}>{s}</option>)}
+            </Select>
+            <Select value={accountFilter.phase} onChange={(e) => setAccountFilter({ ...accountFilter, phase: e.target.value })} style={{ width: 150 }}>
+              <option value="">All phases</option>
+              <option value="evaluation">evaluation</option>
+              <option value="funded">funded</option>
+            </Select>
+            <Input placeholder="Search email" value={accountFilter.search} onChange={(e) => setAccountFilter({ ...accountFilter, search: e.target.value })} style={{ width: 220 }} />
+          </div>
+          <div className="panel">
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr><th>Trader</th><th>Plan</th><th>Phase</th><th>Status</th><th className="num">Equity</th><th className="num">Balance</th><th className="num">Float P&L</th><th className="num">Days</th><th className="num">Payouts</th><th>Created</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {accounts.map((a) => (
+                    <tr key={a.id}>
+                      <td><b>{a.display_name || "—"}</b><div style={{ fontSize: 9, color: "#71808c" }}>{a.email}</div></td>
+                      <td>{a.plan_name}<div style={{ fontSize: 9, color: "#71808c" }}>{fmtMoney(a.account_size, 0)}</div></td>
+                      <td><Badge tone={a.phase === "funded" ? "green" : "blue"}>{a.phase}</Badge></td>
+                      <td><Badge tone={accountStatusTone(a.status) as never}>{a.status}</Badge></td>
+                      <td className="num">{fmtMoney(a.equity)}</td>
+                      <td className="num">{fmtMoney(a.balance)}</td>
+                      <td className={`num ${Number(a.floatingPnl) >= 0 ? "positive" : "negative"}`}>{fmtMoney(a.floatingPnl)}</td>
+                      <td className="num">{a.trading_days}</td>
+                      <td className="num">{fmtMoney(a.payout_total)}</td>
+                      <td style={{ color: "#7d8b96" }}>{timeAgo(a.created_at)}</td>
+                      <td>
+                        <div style={{ display: "flex", gap: 5 }}>
+                          <Button size="sm" variant="outline" busy={busy} onClick={() => accountAction(a.id, "evaluate")}>Evaluate</Button>
+                          {a.status !== "active" ? <Button size="sm" variant="outline" busy={busy} onClick={() => accountAction(a.id, "reset")}>Reset</Button> : null}
+                          {a.phase === "evaluation" && a.status === "active" ? <Button size="sm" variant="outline" busy={busy} onClick={() => accountAction(a.id, "pass")}>Force pass</Button> : null}
+                          {a.status === "active" ? <Button size="sm" variant="outline" busy={busy} onClick={() => accountAction(a.id, "fail")}>Fail</Button> : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {accounts.length === 0 ? <EmptyState title="No funded accounts match" body="Adjust the filters above." /> : null}
+            </div>
+          </div>
+        </>
+      ) : null}
+
+      {tab === "payouts" ? (
+        <>
+          <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+            {["pending", "paid", "rejected", ""].map((s) => (
+              <button key={s || "all"} className={cls("chip", payoutFilter === s && "active")} onClick={() => setPayoutFilter(s)}>
+                {s === "" ? "All" : s}
+              </button>
+            ))}
+          </div>
+          <div className="panel">
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead><tr><th>Requested</th><th>Trader</th><th>Plan</th><th className="num">Gross</th><th className="num">Trader share</th><th>Method</th><th>Status</th><th>Reference</th><th></th></tr></thead>
+                <tbody>
+                  {payouts.map((p) => (
+                    <tr key={p.id}>
+                      <td style={{ color: "#7d8b96" }}>{timeAgo(p.created_at)}</td>
+                      <td><b>{p.display_name || "—"}</b><div style={{ fontSize: 9, color: "#71808c" }}>{p.email}</div></td>
+                      <td>{p.plan_name}<div style={{ fontSize: 9, color: "#71808c" }}>{fmtMoney(p.account_size, 0)}</div></td>
+                      <td className="num">{fmtMoney(p.amount)}</td>
+                      <td className="num positive">{fmtMoney(p.trader_amount)}</td>
+                      <td style={{ textTransform: "capitalize" }}>{p.method}</td>
+                      <td><Badge tone={p.status === "paid" ? "green" : p.status === "pending" ? "amber" : "red"}>{p.status}</Badge></td>
+                      <td><span className="mono" style={{ color: "#7d8b96" }}>{p.provider_ref || "—"}</span></td>
+                      <td>
+                        {p.status === "pending" ? (
+                          <div style={{ display: "flex", gap: 5 }}>
+                            <Button size="sm" onClick={() => reviewPayout(p.id, "approved")} busy={busy}>Approve & pay</Button>
+                            <Button size="sm" variant="outline" onClick={() => setReviewing(p)}>Reject</Button>
+                          </div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {payouts.length === 0 ? <EmptyState title="Nothing to review" body="Payout requests from funded traders appear here." /> : null}
+            </div>
+          </div>
+        </>
+      ) : null}
+
+      {/* plan editor */}
+      <Modal open={!!editingPlan} onClose={() => setEditingPlan(null)} title={editingPlan?.id ? `Edit plan · ${editingPlan.code}` : "Create challenge plan"} width={620}>
+        <div className="form-stack">
+          <div className="order-grid">
+            {!editingPlan?.id ? (
+              <Field label="Code"><Input value={planForm.code} onChange={(e) => setPlanForm({ ...planForm, code: e.target.value.toUpperCase() })} placeholder="EVAL-100K" /></Field>
+            ) : null}
+            <Field label="Name"><Input value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} placeholder="100K Evaluation" /></Field>
+            <Field label="Phase">
+              <Select value={planForm.phase} onChange={(e) => setPlanForm({ ...planForm, phase: e.target.value })}>
+                <option value="evaluation">evaluation</option>
+                <option value="instant">instant</option>
+              </Select>
+            </Field>
+          </div>
+          <div className="order-grid">
+            <Field label="Account size"><Input value={planForm.account_size} onChange={(e) => setPlanForm({ ...planForm, account_size: e.target.value })} /></Field>
+            <Field label="Price"><Input value={planForm.price} onChange={(e) => setPlanForm({ ...planForm, price: e.target.value })} /></Field>
+            <Field label="Profit target"><Input value={planForm.profit_target} onChange={(e) => setPlanForm({ ...planForm, profit_target: e.target.value })} /></Field>
+          </div>
+          <div className="order-grid">
+            <Field label="Max daily loss"><Input value={planForm.max_daily_loss} onChange={(e) => setPlanForm({ ...planForm, max_daily_loss: e.target.value })} /></Field>
+            <Field label="Daily loss type">
+              <Select value={planForm.daily_loss_type} onChange={(e) => setPlanForm({ ...planForm, daily_loss_type: e.target.value })}>
+                <option value="soft">soft (lock day)</option>
+                <option value="hard">hard (breach)</option>
+              </Select>
+            </Field>
+            <Field label="Max drawdown"><Input value={planForm.max_drawdown} onChange={(e) => setPlanForm({ ...planForm, max_drawdown: e.target.value })} /></Field>
+          </div>
+          <div className="order-grid">
+            <Field label="Drawdown type">
+              <Select value={planForm.drawdown_type} onChange={(e) => setPlanForm({ ...planForm, drawdown_type: e.target.value })}>
+                <option value="static">static</option>
+                <option value="trailing">trailing</option>
+              </Select>
+            </Field>
+            <Field label="Min trading days"><Input type="number" value={planForm.min_trading_days} onChange={(e) => setPlanForm({ ...planForm, min_trading_days: e.target.value })} /></Field>
+            <Field label="Consistency % (blank = off)"><Input value={planForm.consistency_pct} onChange={(e) => setPlanForm({ ...planForm, consistency_pct: e.target.value })} /></Field>
+          </div>
+          <div className="order-grid">
+            <Field label="Max total volume (lots)"><Input value={planForm.max_lots} onChange={(e) => setPlanForm({ ...planForm, max_lots: e.target.value })} /></Field>
+            <Field label="Max positions"><Input type="number" value={planForm.max_positions} onChange={(e) => setPlanForm({ ...planForm, max_positions: e.target.value })} /></Field>
+            <Field label="Profit split %"><Input value={planForm.profit_split_pct} onChange={(e) => setPlanForm({ ...planForm, profit_split_pct: e.target.value })} /></Field>
+          </div>
+          <div className="order-grid">
+            <Field label="Payout frequency">
+              <Select value={planForm.payout_frequency} onChange={(e) => setPlanForm({ ...planForm, payout_frequency: e.target.value })}>
+                <option value="anytime">anytime</option>
+                <option value="daily">daily</option>
+                <option value="weekly">weekly</option>
+              </Select>
+            </Field>
+            <Field label="Min payout"><Input value={planForm.min_payout} onChange={(e) => setPlanForm({ ...planForm, min_payout: e.target.value })} /></Field>
+            <Field label="Live eligibility (payout total)"><Input value={planForm.live_eligibility_payouts} onChange={(e) => setPlanForm({ ...planForm, live_eligibility_payouts: e.target.value })} /></Field>
+          </div>
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <Badge tone={planForm.enabled ? "green" : "red"}>{planForm.enabled ? "enabled" : "disabled"}</Badge>
+            <Button size="sm" variant="outline" onClick={() => setPlanForm({ ...planForm, enabled: !planForm.enabled })}>Toggle visibility</Button>
+          </div>
+          <Button busy={busy} disabled={!planForm.name || (!editingPlan?.id && !planForm.code)} onClick={savePlan}>
+            {editingPlan?.id ? "Save plan" : "Create plan"}
+          </Button>
+        </div>
+      </Modal>
+
+      {/* payout rejection */}
+      <Modal open={!!reviewing} onClose={() => setReviewing(null)} title="Reject payout request">
+        <div className="form-stack">
+          <div className="notice">{reviewing ? <>{reviewing.display_name} · gross {fmtMoney(reviewing.amount)} (trader share {fmtMoney(reviewing.trader_amount)})</> : null}</div>
+          <Field label="Reason (shown to the trader)"><Input value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="e.g. open positions pending close" /></Field>
+          <Button variant="danger" busy={busy} onClick={() => reviewing && reviewPayout(reviewing.id, "rejected")}>Confirm rejection</Button>
+        </div>
+      </Modal>
     </div>
   );
 }

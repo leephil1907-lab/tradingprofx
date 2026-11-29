@@ -4,6 +4,25 @@ A TradingPRO-inspired trading platform: React client portal + marketing site, Fa
 an isolated paper-trading engine, pending orders, backtesting, funding/KYC/support workflows, and a full admin panel.
 Market data comes from Twelve Data when a key is configured, with a clearly-labelled public fallback feed otherwise.
 
+## Funded programme (prop trading)
+
+TradingProFX operates as **brokerage + prop firm** under one brand: the brokerage side keeps the demo/live accounts and
+terminal, and the funded programme adds Tradeify-style challenges on top of the same engine and database.
+
+- **Public pages**: `/funded-trader` (programme intro), `/challenges` (plan cards + checkout), `/rules` (targets, drawdown,
+  payouts), `/how-it-works` (journey), `/platform` (terminal overview).
+- **Trader hub**: `/dashboard` (live risk meters per account), `/dashboard/accounts`, `/dashboard/analytics`
+  (equity curve, daily P&L, consistency), `/dashboard/journal`, `/dashboard/payouts`.
+- **Admin**: `/admin/prop` — plan CRUD, challenge accounts with force evaluate/pass/fail/reset, payout review queue.
+- **Plans**: seeded from public prop-firm conventions ($10K/$25K/$50K evaluations at $79/$153/$263, instant-funding
+  variants, 80% split, static drawdown, soft daily loss, payouts any time) — every field is editable in the admin panel.
+
+**Risk rules are enforced server-side** (`server/engine/risk.ts` is a pure, unit-tested module; `server/engine/prop.ts`
+applies it). Limits are checked on every order placement, on every pending-order fill and continuously in the market poll
+loop: soft daily-loss locks, hard daily-loss and drawdown breaches (positions auto-closed), evaluation pass promotion to a
+funded account, consistency and minimum-day rules, payout eligibility, and live-eligibility tracking. The browser only
+renders reports produced by the backend.
+
 ## Status (verified)
 
 Everything below was verified end-to-end in a clean environment against PostgreSQL 19 and the live fallback feed:
@@ -25,7 +44,12 @@ Everything below was verified end-to-end in a clean environment against PostgreS
 | KYC | Verified — document upload, submission, admin review, document retrieval |
 | Support | Verified — ticket creation, threaded replies, admin queue |
 | Admin panel | Verified — overview, users, funding, KYC, tickets, instruments, audit log |
-| Browser E2E (29 checks) | Passing with zero console errors and zero failed requests |
+| Funded programme: plans, checkout, activation | Verified — purchase → signature-verified callback → evaluation account |
+| Funded programme: order guard | Verified — plan limits (max lots, max positions) rejected server-side |
+| Funded programme: progression | Verified — evaluation pass → funded reset with fresh terms |
+| Funded programme: payouts | Verified — eligibility, 80% split, approval deduction, rejection, live-eligibility |
+| Funded programme: breach engine | Verified — hard daily loss caught by the poll loop, positions closed, orders blocked |
+| Browser E2E — brokerage (29 checks) + funded (27 checks) | Passing with zero console errors and zero failed requests |
 
 ## Quick start (local)
 
@@ -119,7 +143,12 @@ vercel.json        Vercel preset for the client-only deploy
 npm run typecheck      # client + server type safety
 npm run build          # client production build
 npm run build:api      # server production build
-npm run test:engine    # financial-math unit tests
+npm run test:engine    # financial-math + risk-rule unit tests (12 tests)
+
+# Browser end-to-end suites (optional, requires playwright):
+npm i -D playwright && npx playwright install chromium
+node scripts/e2e-smoke.mjs     # brokerage: 29 checks
+node scripts/e2e-funded.mjs    # funded programme: 27 checks
 ```
 
 ## Safety boundaries

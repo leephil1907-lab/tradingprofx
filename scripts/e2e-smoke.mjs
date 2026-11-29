@@ -11,6 +11,16 @@ function ok(name, cond, extra = '') {
   results.push(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  → ' + extra : ''}`);
 }
 
+async function waitForText(page, pattern, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const text = await page.locator('body').innerText();
+    if (pattern.test(text)) return true;
+    await page.waitForTimeout(400);
+  }
+  return false;
+}
+
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await ctx.newPage();
@@ -66,12 +76,18 @@ ok('terminal: position in table', afterOrder.includes('BTCUSD'));
 await page.screenshot({ path: `${OUT}/t4-terminal.png` });
 
 // close position
-const closeBtn = page.locator('button:has-text("Close")').first();
-if (await closeBtn.count()) {
-  await closeBtn.click();
-  await page.waitForTimeout(2500);
+const closeBtn = page.locator('table button:has-text("Close")').first();
+let found = false;
+for (let i = 0; i < 40; i++) {
+  if (await closeBtn.count()) { found = true; break; }
+  await page.waitForTimeout(500);
 }
-ok('terminal: position closed', /Position closed/i.test(await page.locator('body').innerText()));
+if (found) {
+  await closeBtn.click();
+  ok('terminal: position closed', await waitForText(page, /Position closed/i, 25000));
+} else {
+  ok('terminal: position closed', false, 'close button not found');
+}
 
 // ---------- pending order ----------
 await page.locator('select.input').first().selectOption('limit');
@@ -94,9 +110,10 @@ ok('orders: pending order listed', ordersText.includes('pending'));
 const cancelBtn = page.locator('tbody button:has-text("Cancel"):not(:has-text("Cancelled"))').first();
 if (await cancelBtn.count()) {
   await cancelBtn.click();
-  await page.waitForTimeout(2000);
+  ok('orders: cancel works', await waitForText(page, /Order cancelled/i, 25000));
+} else {
+  ok('orders: cancel works', false, 'cancel button not found');
 }
-ok('orders: cancel works', /Order cancelled/i.test(await page.locator('body').innerText()));
 await page.screenshot({ path: `${OUT}/t6-orders.png` });
 
 // ---------- backtest ----------
