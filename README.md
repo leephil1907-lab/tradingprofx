@@ -16,14 +16,14 @@ The current product is **paper trading only**. Market quotes may come from exter
 | Authentication and database | Present | Configure production PostgreSQL and rotate secrets |
 | Market data | Twelve Data, Kraken and Yahoo adapters | Validate provider terms, symbol mapping, freshness and live uptime |
 | Trading engine | Simulated market/limit/stop orders, ledger and protective orders | Broker adapter, reconciliation and execution controls |
-| Prop challenges | Plans, enrollment and review workflow | Automated risk engine, verified PSP, payout rules and legal terms |
+| Prop challenges | Plans, enrollment, drawdown/target monitoring and evaluation review workflow | Validate automated risk engine under load; verified PSP, payout rules, funded progression and legal terms |
 | Funding | Request/review workflow | Production PSP checkout and provider-specific signed webhooks |
 | KYC | Upload and review workflow | Durable private object storage, retention controls and KYC vendor |
 | Administration | Separate static console source and protected API | Deploy admin static service and bind private domain; test admin role |
 | Notifications/email | In-app notifications and email outbox | Configure and verify SMTP delivery |
 | Quality assurance | Typecheck, builds and engine test scripts in CI | Obtain passing current GitHub Actions run and complete E2E/security/load tests |
 
-Do not enable live accounts, real-money funding, or prop challenge activation until the relevant external integrations and risk controls have been independently tested. The production checkout endpoint intentionally returns 503 until a real payment integration is configured; the local payment simulator is disabled by default and must never be enabled in production.
+The prop risk engine monitors equity, daily loss, static maximum drawdown, minimum trading days and expiry using fresh marks. Activation remains disabled by default with `PROP_RISK_ENGINE_ENABLED=false` until CI, staging scenarios and operational monitoring have been independently verified. Do not enable live accounts or real-money funding until the relevant external integrations have been independently tested. The production checkout endpoint intentionally returns 503 until a real payment integration is configured; the local payment simulator is disabled by default and must never be enabled in production.
 
 ## Quick start (local)
 
