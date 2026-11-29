@@ -10,7 +10,7 @@
     "typecheck": "tsc -b --pretty",
     "dev:api": "tsx watch server/index.ts",
     "start:api": "node dist-server/index.js",
-    "build:api": "tsc -p tsconfig.server.json",
+    "build:api": "tsc -p tsconfig.server.json && mkdir -p dist-server/db && cp server/db/schema.sql dist-server/db/schema.sql",
     "db:migrate": "tsx server/migrate.ts",
     "test:engine": "tsx --test server/engine/*.test.ts"
   },
