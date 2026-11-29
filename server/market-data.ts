@@ -14,17 +14,18 @@ async function poll(){
    const response=await fetch(url,{signal:AbortSignal.timeout(8000)});if(!response.ok)continue;
    const data:any=await response.json();const price=Number(data.close),change=Number(data.percent_change);
    if(!Number.isFinite(price)||price<=0)continue;
-   const spread=price*(symbol==="BTCUSD"?0.0002:0.00008);
    const sourceTime=data.datetime?new Date(data.datetime):new Date();
-   const quote={symbol,bid:(price-spread/2).toString(),ask:(price+spread/2).toString(),last:price.toString(),changePercent:Number.isFinite(change)?change:null,provider:"twelvedata",sourceTime:sourceTime.toISOString(),receivedAt:new Date().toISOString()};
-   await pool.query("INSERT INTO market_quotes(instrument,bid,ask,provider,source_time,received_at) VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(instrument) DO UPDATE SET bid=EXCLUDED.bid,ask=EXCLUDED.ask,provider=EXCLUDED.provider,source_time=EXCLUDED.source_time,received_at=now()",[symbol,quote.bid,quote.ask,quote.provider,sourceTime]);
+   if(!Number.isFinite(sourceTime.getTime())||Date.now()-sourceTime.getTime()>5*60*1000)continue;
+   const bid=Number(data.bid),ask=Number(data.ask),executionReady=Number.isFinite(bid)&&Number.isFinite(ask)&&bid>0&&ask>=bid;
+   const quote={symbol,bid:executionReady?bid.toString():null,ask:executionReady?ask.toString():null,last:price.toString(),executionReady,changePercent:Number.isFinite(change)?change:null,provider:"twelvedata",sourceTime:sourceTime.toISOString(),receivedAt:new Date().toISOString()};
+   await pool.query("INSERT INTO market_quotes(instrument,mid,bid,ask,execution_ready,provider,source_time,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()) ON CONFLICT(instrument) DO UPDATE SET mid=EXCLUDED.mid,bid=EXCLUDED.bid,ask=EXCLUDED.ask,execution_ready=EXCLUDED.execution_ready,provider=EXCLUDED.provider,source_time=EXCLUDED.source_time,received_at=now()",[symbol,quote.last,quote.bid,quote.ask,executionReady,quote.provider,sourceTime]);
    globalLastUpdate=quote.receivedAt;marketBus.emit("quote",quote);await triggerProtectiveOrders(symbol,Number(quote.bid),Number(quote.ask));
   }catch(error){console.error("Market quote error",symbol,error instanceof Error?error.message:error);}
  }
 }
 export function startMarketData(){if(timer)return;void poll();timer=setInterval(()=>void poll(),Number(process.env.MARKET_POLL_MS||15000));}
 export function stopMarketData(){if(timer)clearInterval(timer);timer=undefined;}
-export async function getQuotes(){const r=await pool.query("SELECT q.instrument AS symbol,i.name,q.bid::text,q.ask::text,((q.bid+q.ask)/2)::text AS last,q.provider,q.source_time,q.received_at FROM market_quotes q JOIN instruments i ON i.symbol=q.instrument ORDER BY q.instrument");return r.rows;}
+export async function getQuotes(){const r=await pool.query("SELECT q.instrument AS symbol,i.name,q.bid::text,q.ask::text,q.mid::text AS last,q.execution_ready,q.provider,q.source_time,q.received_at FROM market_quotes q JOIN instruments i ON i.symbol=q.instrument WHERE q.received_at>now()-interval '60 seconds' ORDER BY q.instrument");return r.rows;}
 export async function getCandles(symbol:string,interval:string,limit:number){
  let r=await pool.query("SELECT extract(epoch from open_time)::double precision AS time,open::float8,high::float8,low::float8,close::float8,COALESCE(volume,0)::float8 AS volume FROM market_candles WHERE instrument=$1 AND timeframe=$2 ORDER BY open_time DESC LIMIT $3",[symbol,interval,limit]);
  if(r.rowCount<Math.min(limit,80)&&process.env.TWELVEDATA_API_KEY){
