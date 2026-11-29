@@ -19,7 +19,7 @@ async function poll(){
    const bid=Number(data.bid),ask=Number(data.ask),executionReady=Number.isFinite(bid)&&Number.isFinite(ask)&&bid>0&&ask>=bid;
    const quote={symbol,bid:executionReady?bid.toString():null,ask:executionReady?ask.toString():null,last:price.toString(),executionReady,changePercent:Number.isFinite(change)?change:null,provider:"twelvedata",sourceTime:sourceTime.toISOString(),receivedAt:new Date().toISOString()};
    await pool.query("INSERT INTO market_quotes(instrument,mid,bid,ask,execution_ready,provider,source_time,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()) ON CONFLICT(instrument) DO UPDATE SET mid=EXCLUDED.mid,bid=EXCLUDED.bid,ask=EXCLUDED.ask,execution_ready=EXCLUDED.execution_ready,provider=EXCLUDED.provider,source_time=EXCLUDED.source_time,received_at=now()",[symbol,quote.last,quote.bid,quote.ask,executionReady,quote.provider,sourceTime]);
-   globalLastUpdate=quote.receivedAt;marketBus.emit("quote",quote);await triggerProtectiveOrders(symbol,Number(quote.bid),Number(quote.ask));
+   globalLastUpdate=quote.receivedAt;marketBus.emit("quote",quote);if(executionReady)await triggerProtectiveOrders(symbol,Number(quote.bid),Number(quote.ask));
   }catch(error){console.error("Market quote error",symbol,error instanceof Error?error.message:error);}
  }
 }
