@@ -43,4 +43,3 @@ export async function closeDemoPosition(userId:string,accountId:string,positionI
   return {id:positionId,exitPrice:exit.toString(),realizedPnl:pnl.toFixed(2),status:"closed"};
  });
 }
-import { Decimal as DecimalCtor } from "decimal.js";
