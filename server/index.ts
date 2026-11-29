@@ -24,12 +24,23 @@ await routes(app);
 // Serve the built client when present (single-service deployment).
 const distDir = path.resolve(process.cwd(), "dist");
 if (fs.existsSync(path.join(distDir, "index.html"))) {
-  await app.register(fastifyStatic, { root: distDir, prefix: "/", wildcard: false });
+  await app.register(fastifyStatic, {
+    root: distDir,
+    prefix: "/",
+    wildcard: false,
+    cacheControl: true,
+    maxAge: "1h",
+    setHeaders: (res, filePath) => {
+      // Hashed build assets are immutable; the HTML shell must never be cached.
+      if (filePath.includes(`${path.sep}assets${path.sep}`)) res.header("Cache-Control", "public, max-age=31536000, immutable");
+      else if (filePath.endsWith("index.html")) res.header("Cache-Control", "no-cache");
+    },
+  });
   app.setNotFoundHandler((req, reply) => {
     if (req.raw.url?.startsWith("/v1") || req.raw.url?.startsWith("/health") || req.raw.url?.startsWith("/ready")) {
       return reply.code(404).send({ error: "Not found" });
     }
-    if (req.headers.accept?.includes("text/html")) return reply.sendFile("index.html");
+    if (req.headers.accept?.includes("text/html")) return reply.header("Cache-Control", "no-cache").sendFile("index.html");
     return reply.code(404).send({ error: "Not found" });
   });
 }

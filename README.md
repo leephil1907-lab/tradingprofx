@@ -25,7 +25,10 @@ Everything below was verified end-to-end in a clean environment against PostgreS
 | KYC | Verified — document upload, submission, admin review, document retrieval |
 | Support | Verified — ticket creation, threaded replies, admin queue |
 | Admin panel | Verified — overview, users, funding, KYC, tickets, instruments, audit log |
-| Browser E2E (29 checks) | Passing with zero console errors and zero failed requests |
+| Browser E2E (45 checks, `scripts/e2e-v2.mjs`) | Passing with zero console errors and zero failed requests |
+| Email notifications | SMTP delivery when configured; every message recorded in the admin Email outbox |
+| Responsive layout | No horizontal overflow verified at 390 / 768 / 1024 / 1440 px |
+| Performance | First load ~140 ms locally (5 requests, immutable hashed assets); subsequent pages ~30 ms from cache |
 
 ## Quick start (local)
 
@@ -70,6 +73,21 @@ applied by `npm run db:migrate` — it is idempotent and safe to re-run on fresh
 
 Set the env vars in the Render dashboard: `DATABASE_URL`, `DATABASE_SSL=true`, `JWT_SECRET` (generate),
 `TWELVEDATA_API_KEY` (optional), `CORS_ORIGIN` (only if the client is hosted elsewhere), `TRUST_PROXY=true`.
+
+### Sample data and one-click access
+
+The seed scripts create two pre-approved accounts with realistic data:
+
+- **Sample client** — `demo@tradingprofx.local` / `Demo12345!` (positions, closed history, funding
+  requests, KYC approval, notifications, a support thread and a real backtest run). One-click buttons
+  for both accounts are on the sign-in page.
+- **Administrator** — `admin@tradingprofx.local` / `Admin12345!` (seeded by `server/scripts/seed-admin.mjs`).
+
+```bash
+npm run db:migrate            # schema (idempotent)
+node server/scripts/seed-admin.mjs
+node server/scripts/seed-demo.mjs
+```
 
 ### 3. Client on Vercel (optional)
 

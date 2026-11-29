@@ -151,3 +151,17 @@ ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS provider_ref TEXT;
 ALTER TABLE funding_requests ADD COLUMN IF NOT EXISTS method_details TEXT;
 CREATE INDEX IF NOT EXISTS orders_status_idx ON orders(status) WHERE status='pending';
 CREATE INDEX IF NOT EXISTS funding_status_idx ON funding_requests(status,created_at DESC);
+
+-- Email notification outbox (SMTP when configured; otherwise messages are logged here)
+CREATE TABLE IF NOT EXISTS email_outbox (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id UUID REFERENCES users(id),
+ to_email TEXT NOT NULL,
+ subject TEXT NOT NULL,
+ body TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','sent','failed','logged')),
+ error TEXT,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ sent_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS email_outbox_created_idx ON email_outbox(created_at DESC);

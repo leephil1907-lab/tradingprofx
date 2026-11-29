@@ -8,6 +8,7 @@ import { hashPassword, issueToken, recordAudit, requireAdmin, requireAuth, verif
 import { accountSnapshot, cancelDemoOrder, closeDemoPosition, modifyPositionProtection, notifyUser, placeDemoOrder } from "./engine/trading.js";
 import { runSmaBacktest } from "./engine/backtest.js";
 import { getCandles, getQuotes, marketStatus } from "./market-data.js";
+import { emailStatus, sendEmail } from "./mailer.js";
 
 const registerSchema = z.object({
   email: z.string().email().max(254),
@@ -52,6 +53,10 @@ async function confirmDeposit(providerRef: string, signature: string): Promise<{
     await c.query("UPDATE funding_requests SET status='approved',reviewed_at=now() WHERE id=$1", [item.id]);
     await c.query("INSERT INTO notifications(user_id,title,body) VALUES($1,$2,$3)", [
       item.user_id, "Deposit confirmed", `Your deposit of $${Number(item.amount).toFixed(2)} via ${item.method} was confirmed and credited to your account.`,
+    ]);
+    await c.query("INSERT INTO email_outbox(user_id,to_email,subject,body,status) VALUES($1,(SELECT email FROM users WHERE id=$1),$2,$3,'logged')", [
+      item.user_id, "Deposit confirmed",
+      `Your deposit of $${Number(item.amount).toFixed(2)} via ${item.method} was confirmed and credited to your account. Reference: ${providerRef}.`,
     ]);
     await c.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'payment.confirmed','funding_request',$2,$3)", [
       null, item.id, JSON.stringify({ providerRef, amount: item.amount }),
@@ -112,6 +117,11 @@ export async function routes(app: FastifyInstance) {
         await c.query("INSERT INTO referral_codes(user_id,code) VALUES($1,$2) ON CONFLICT(user_id) DO NOTHING", [u.rows[0].id, code]);
         await c.query("INSERT INTO notifications(user_id,title,body) VALUES($1,$2,$3)", [
           u.rows[0].id, "Welcome to TradingProFX", "Your demo account is ready with a $10,000 paper balance. Explore markets, charts and the paper trading engine.",
+        ]);
+        await c.query("INSERT INTO email_outbox(user_id,to_email,subject,body,status) VALUES($1,$2,$3,$4,'logged')", [
+          u.rows[0].id, email,
+          "Welcome to TradingProFX",
+          `Hi ${displayName},\n\nYour TradingProFX account is ready. A demo account with a $10,000 paper balance has been created for you.\n\nNext steps:\n- Open the trading terminal and explore live quotes and charts\n- Try the backtesting lab\n- Complete identity verification to unlock funding workflows\n\nThis is a demo environment: execution is paper-only against live market data.`,
         ]);
         await c.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1::uuid,'user.registered','user',$1::text,$2)", [
           u.rows[0].id, JSON.stringify({ referredBy }),
@@ -576,6 +586,10 @@ export async function routes(app: FastifyInstance) {
         await tx.query("INSERT INTO notifications(user_id,title,body) VALUES($1,$2,$3)", [
           item.user_id, "Funding request reviewed", `Your ${item.direction} request of $${Number(item.amount).toFixed(2)} has been ${p.data.decision}.`,
         ]);
+        await tx.query("INSERT INTO email_outbox(user_id,to_email,subject,body,status) VALUES($1,(SELECT email FROM users WHERE id=$1),$2,$3,'logged')", [
+          item.user_id, `Funding request ${p.data.decision}`,
+          `Your ${item.direction} request of $${Number(item.amount).toFixed(2)} has been ${p.data.decision}.${p.data.note ? `\n\nReviewer note: ${p.data.note}` : ""}`,
+        ]);
         return updated.rows[0];
       });
     } catch (e) {
@@ -603,6 +617,15 @@ export async function routes(app: FastifyInstance) {
     if (!r.rowCount) return reply.code(404).send({ error: "Pending KYC submission not found" });
     await recordAudit(admin.id, "kyc.reviewed", "kyc_submission", r.rows[0].id, { decision: p.data.decision });
     await notifyUser(r.rows[0].user_id, "Verification update", p.data.note || `Your identity verification status is ${p.data.decision}.`);
+    const kycUser = await pool.query("SELECT email FROM users WHERE id=$1", [r.rows[0].user_id]);
+    if (kycUser.rowCount) {
+      await sendEmail({
+        to: kycUser.rows[0].email,
+        userId: r.rows[0].user_id,
+        subject: `Identity verification ${p.data.decision.replace(/_/g, " ")}`,
+        body: `Your identity verification status is now: ${p.data.decision.replace(/_/g, " ")}.${p.data.note ? `\n\nReviewer note: ${p.data.note}` : ""}`,
+      });
+    }
     return r.rows[0];
   });
   app.get("/v1/admin/kyc/:id/document", { preHandler: requireAdmin }, async (req, reply) => {
@@ -671,6 +694,15 @@ export async function routes(app: FastifyInstance) {
     await pool.query("INSERT INTO support_messages(ticket_id,sender_id,body) VALUES($1,$2,$3)", [t.rows[0].id, admin.id, p.data.message]);
     await pool.query("UPDATE support_tickets SET status='pending',updated_at=now() WHERE id=$1", [t.rows[0].id]);
     await notifyUser(t.rows[0].user_id, "Support replied", `Your ticket "${t.rows[0].subject}" has a new response.`);
+    const ticketUser = await pool.query("SELECT email FROM users WHERE id=$1", [t.rows[0].user_id]);
+    if (ticketUser.rowCount) {
+      await sendEmail({
+        to: ticketUser.rows[0].email,
+        userId: t.rows[0].user_id,
+        subject: `Support replied · ${t.rows[0].subject}`,
+        body: `Your support ticket "${t.rows[0].subject}" has a new response:\n\n${p.data.message.slice(0, 800)}\n\nReply in your client portal under Help & support.`,
+      });
+    }
     return { ok: true };
   });
   app.post("/v1/admin/tickets/:id/status", { preHandler: requireAdmin }, async (req, reply) => {
@@ -688,6 +720,24 @@ export async function routes(app: FastifyInstance) {
       [q.status || ""]
     );
     return r.rows;
+  });
+  app.get("/v1/admin/emails", { preHandler: requireAdmin }, async (req) => {
+    const q = req.query as { limit?: string };
+    const limit = Math.min(200, Math.max(1, Number(q.limit) || 100));
+    const r = await pool.query(
+      "SELECT e.id,e.to_email,e.subject,e.status,e.error,e.created_at,e.sent_at,u.display_name FROM email_outbox e LEFT JOIN users u ON u.id=e.user_id ORDER BY e.created_at DESC LIMIT $1",
+      [limit]
+    );
+    const counts = await pool.query("SELECT status, count(*)::int AS count FROM email_outbox GROUP BY status");
+    return { emails: r.rows, counts: counts.rows, config: emailStatus() };
+  });
+  app.post("/v1/admin/emails/test", { preHandler: requireAdmin }, async (req, reply) => {
+    const admin = (req as any).user;
+    const p = z.object({ to: z.string().email() }).safeParse(req.body);
+    if (!p.success) return reply.code(400).send({ error: "A valid recipient email is required" });
+    const result = await sendEmail({ to: p.data.to, subject: "SMTP test message", body: "This is a test email from the TradingProFX admin panel. If you received it, SMTP delivery is configured correctly." });
+    await recordAudit(admin.id, "admin.email.test", "email_outbox", result.id, { to: p.data.to, status: result.status });
+    return result;
   });
   app.get("/v1/admin/audit", { preHandler: requireAdmin }, async (req) => {
     const q = req.query as { limit?: string };

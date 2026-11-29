@@ -37,3 +37,22 @@ services:
         value: "60000"
       - key: PAPER_SPREAD_BPS
         value: "1.5"
+      - key: TRUST_PROXY
+        value: "true"
+      # Payment provider webhook signing secret (demo provider uses the default).
+      - key: PAYMENT_WEBHOOK_SECRET
+        sync: false
+      # Optional SMTP for real email delivery. Without these, every email is still
+      # recorded in the admin Email outbox (status "logged").
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_SECURE
+        value: "false"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false

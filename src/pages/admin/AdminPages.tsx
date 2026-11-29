@@ -694,3 +694,94 @@ export function AdminAudit() {
     </div>
   );
 }
+
+/* ---------------------------------------------------------------- emails */
+
+export function AdminEmails() {
+  const [data, setData] = useState<{ emails: any[]; counts: { status: string; count: number }[]; config: { configured: boolean; from: string; mode: string } } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [to, setTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      setData(await get("/v1/admin/emails"));
+    } catch {
+      setData(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(), 20000);
+    return () => clearInterval(t);
+  }, [load]);
+  const sendTest = async () => {
+    setBusy(true);
+    try {
+      const r = await post<{ status: string }>("/v1/admin/emails/test", { to });
+      toast(r.status === "sent" ? "success" : "info", `Test email ${r.status}`, r.status === "sent" ? "Delivered through SMTP." : "Stored in the outbox (SMTP not configured).");
+      setTo("");
+      void load();
+    } catch (e) {
+      toast("error", "Test failed", e instanceof Error ? e.message : undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const count = (s: string) => data?.counts.find((c) => c.status === s)?.count || 0;
+  return (
+    <div>
+      <div className="page-head">
+        <div>
+          <div className="eyebrow">NOTIFICATIONS</div>
+          <h1>Email outbox</h1>
+          <p>Every platform email is recorded here. With SMTP configured messages deliver; otherwise they are logged for inspection.</p>
+        </div>
+        <Badge tone={data?.config.configured ? "green" : "amber"}>
+          {data?.config.configured ? "smtp configured" : "outbox-only mode"}
+        </Badge>
+      </div>
+      <div className="grid-4" style={{ marginBottom: 16 }}>
+        {["sent", "logged", "failed", "queued"].map((s) => (
+          <article className="stat-card" key={s}>
+            <div className="stat-top"><span style={{ textTransform: "capitalize" }}>{s}</span></div>
+            <div className="stat-value">{count(s)}</div>
+          </article>
+        ))}
+      </div>
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-heading"><div><h2>Send a test email</h2><p>From: {data?.config.from}</p></div></div>
+        <div style={{ display: "flex", gap: 10, marginTop: 12, flexWrap: "wrap" }}>
+          <Input placeholder="recipient@example.com" value={to} onChange={(e) => setTo(e.target.value)} style={{ maxWidth: 320 }} />
+          <Button busy={busy} disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)} onClick={sendTest}>Send test</Button>
+        </div>
+        <p style={{ fontSize: 10, color: "#6d7b86", marginTop: 10 }}>
+          Configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and SMTP_FROM in the API environment to enable real delivery.
+        </p>
+      </div>
+      <div className="panel">
+        {loading ? <Spinner /> : !data?.emails?.length ? (
+          <EmptyState title="No emails yet" body="Welcome, funding, KYC and support notifications will appear here." />
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead><tr><th>Created</th><th>To</th><th>Subject</th><th>Status</th><th>Detail</th></tr></thead>
+              <tbody>
+                {data.emails.map((e) => (
+                  <tr key={e.id}>
+                    <td style={{ color: "#7d8b96" }}>{fmtDateTime(e.created_at)}</td>
+                    <td>{e.to_email}<div style={{ fontSize: 9, color: "#71808c" }}>{e.display_name || ""}</div></td>
+                    <td style={{ maxWidth: 380, overflow: "hidden", textOverflow: "ellipsis" }}>{e.subject}</td>
+                    <td><Badge tone={e.status === "sent" ? "green" : e.status === "failed" ? "red" : e.status === "queued" ? "amber" : "muted"}>{e.status}</Badge></td>
+                    <td style={{ color: "#7d8b96", fontSize: 10, maxWidth: 320, overflow: "hidden", textOverflow: "ellipsis" }}>{e.error || (e.sent_at ? `sent ${timeAgo(e.sent_at)}` : "—")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

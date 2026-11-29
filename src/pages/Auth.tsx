@@ -42,6 +42,19 @@ export function LoginPage() {
       setBusy(false);
     }
   };
+  const oneClick = async (kind: "demo" | "admin") => {
+    setBusy(true);
+    setError("");
+    try {
+      await login(kind === "demo" ? "demo@tradingprofx.local" : "admin@tradingprofx.local", kind === "demo" ? "Demo12345!" : "Admin12345!");
+      toast("success", kind === "demo" ? "Sample client loaded" : "Admin workspace loaded", kind === "demo" ? "Demo account with sample positions, history and funding." : "You are signed in with administrator access.");
+      navigate(kind === "demo" ? "/app" : "/admin");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sign in failed");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <AuthShell
       title="Welcome back"
@@ -54,6 +67,14 @@ export function LoginPage() {
         {error ? <div className="error-message">{error}</div> : null}
         <button className="primary-btn auth-submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
+      <div className="notice" style={{ marginTop: 18 }}>
+        <div style={{ fontSize: 9, letterSpacing: 1.2, textTransform: "uppercase", color: "#647382", marginBottom: 8 }}>Pre-approved sample access</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button className="outline-btn btn-sm" disabled={busy} onClick={() => oneClick("demo")}>Open sample client</button>
+          <button className="outline-btn btn-sm" disabled={busy} onClick={() => oneClick("admin")}>Open admin panel</button>
+        </div>
+        <div style={{ fontSize: 9.5, color: "#6d7b86", marginTop: 8 }}>demo@tradingprofx.local / Demo12345! · admin@tradingprofx.local / Admin12345!</div>
+      </div>
     </AuthShell>
   );
 }
