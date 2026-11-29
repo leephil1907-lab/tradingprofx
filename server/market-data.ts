@@ -3,7 +3,7 @@ import { pool } from "./db.js";
 import { closeDemoPosition } from "./engine/trading.js";
 export const marketBus=new EventEmitter();
 const pairs:Record<string,string>={EURUSD:"EUR/USD",GBPUSD:"GBP/USD",USDJPY:"USD/JPY",XAUUSD:"XAU/USD",BTCUSD:"BTC/USD"};
-let timer:NodeJS.Timeout|undefined;
+let timer:NodeJS.Timeout|undefined;\nlet polling=false;
 export function marketStatus(){const fresh=Boolean(globalLastUpdate&&Date.now()-new Date(globalLastUpdate).getTime()<60000);return {provider:process.env.TWELVEDATA_API_KEY?"twelvedata":"unconfigured",connected:fresh,lastUpdate:globalLastUpdate,message:fresh?"Live provider quotes received":process.env.TWELVEDATA_API_KEY?"Provider configured; waiting for valid quotes":"Set TWELVEDATA_API_KEY to enable live market data"};}
 let globalLastUpdate:string|null=null;
 async function poll(){
@@ -23,9 +23,9 @@ async function poll(){
   }catch(error){console.error("Market quote error",symbol,error instanceof Error?error.message:error);}
  }
 }
-export function startMarketData(){if(timer)return;void poll();timer=setInterval(()=>void poll(),Number(process.env.MARKET_POLL_MS||15000));}
+export function startMarketData(){if(timer)return;void poll();timer=setInterval(()=>void poll(),Number(process.env.MARKET_POLL_MS||60000));}
 export function stopMarketData(){if(timer)clearInterval(timer);timer=undefined;}
-export async function getQuotes(){const r=await pool.query("SELECT q.instrument AS symbol,i.name,q.bid::text,q.ask::text,q.mid::text AS last,q.execution_ready,q.provider,q.source_time,q.received_at FROM market_quotes q JOIN instruments i ON i.symbol=q.instrument WHERE q.received_at>now()-interval '60 seconds' ORDER BY q.instrument");return r.rows;}
+export async function getQuotes(){const r=await pool.query("SELECT q.instrument AS symbol,i.name,q.bid::text,q.ask::text,q.mid::text AS last,q.execution_ready,q.provider,q.source_time,q.received_at FROM market_quotes q JOIN instruments i ON i.symbol=q.instrument WHERE q.received_at>now()-interval '120 seconds' ORDER BY q.instrument");return r.rows;}
 export async function getCandles(symbol:string,interval:string,limit:number){
  let r=await pool.query("SELECT extract(epoch from open_time)::double precision AS time,open::float8,high::float8,low::float8,close::float8,COALESCE(volume,0)::float8 AS volume FROM market_candles WHERE instrument=$1 AND timeframe=$2 ORDER BY open_time DESC LIMIT $3",[symbol,interval,limit]);
  if(r.rowCount<Math.min(limit,80)&&process.env.TWELVEDATA_API_KEY){
