@@ -24,7 +24,9 @@ A TradingPRO-inspired trading platform foundation with a React client portal, Fa
 - Demo account creation with a 10,000 USD paper opening balance
 - Decimal.js P&L, margin and equity calculations
 - Persistent orders, positions, immutable ledger postings and audit events
-- Demo stop-loss / take-profit trigger processing from fresh quotes\n- Historical SMA crossover backtesting with persisted run metrics\n- User-isolated ledger history and research APIs
+- Demo stop-loss / take-profit trigger processing from fresh quotes
+- Historical SMA crossover backtesting with persisted run metrics
+- User-isolated ledger history and research APIs
 - Funding request, KYC metadata, support ticket and notification workflows
 - Admin review endpoints for KYC and funding requests
 
