@@ -37,6 +37,8 @@ services:
         value: "60000"
       - key: PAPER_SPREAD_BPS
         value: "1.5"
+      - key: PROP_RISK_ENGINE_ENABLED
+        value: "false"
       - key: TRUST_PROXY
         value: "true"
       # Payment provider webhook signing secret (demo provider uses the default).
