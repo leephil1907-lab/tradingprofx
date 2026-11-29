@@ -56,3 +56,19 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
+
+  # Separate static deployment for the private operations console.
+  # Attach admin.tradingprofx.com to this service in Render after creation.
+  - type: web
+    name: tradingprofx-admin
+    runtime: static
+    rootDir: admin-console
+    buildCommand: ""
+    staticPublishPath: .
+    headers:
+      - path: /*
+        name: X-Robots-Tag
+        value: noindex, nofollow, noarchive
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
