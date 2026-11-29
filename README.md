@@ -47,7 +47,7 @@ A TradingPRO-inspired trading platform foundation with a React client portal, Fa
 
 ## Market data setup
 
-Set `TWELVEDATA_API_KEY` in the API service environment. The adapter requests quote and historical time-series data for the supported instruments. Provider entitlements, request quotas and symbol availability apply. Without a valid key, the app correctly shows disconnected/no-data states and blocks paper order execution that requires a fresh quote.
+Set `TWELVEDATA_API_KEY` in the API service environment. The adapter requests quote and historical time-series data for supported instruments. Provider entitlements, request quotas and symbol availability apply. If the provider supplies only a mid/last price, the demo engine uses an explicitly configured modeled spread (`PAPER_SPREAD_BPS`, default 1.5 bps) for paper fills only; it is never represented as a provider bid/ask and cannot be used for live execution. Without a valid key, the app shows disconnected/no-data states and blocks order execution.
 
 ## Deployment
 
