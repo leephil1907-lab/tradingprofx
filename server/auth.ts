@@ -14,10 +14,10 @@ export async function requireAuth(req:FastifyRequest,reply:FastifyReply){
  if(!header?.startsWith("Bearer ")){reply.code(401).send({error:"Authentication required"});return;}
  try{
   const {payload}=await jwtVerify(header.slice(7),secret());
-  const account=await pool.query("SELECT status FROM users WHERE id=$1",[payload.sub]);
+  const account=await pool.query("SELECT status,role,email FROM users WHERE id=$1",[payload.sub]);
   if(!account.rowCount){reply.code(401).send({error:"Invalid or expired session"});return;}
   if(account.rows[0].status==="suspended"){reply.code(403).send({error:"Account suspended. Contact support."});return;}
-  (req as any).user={id:payload.sub,email:payload.email,role:payload.role};
+  (req as any).user={id:payload.sub,email:account.rows[0].email,role:account.rows[0].role};
  }
  catch{reply.code(401).send({error:"Invalid or expired session"});}
 }
