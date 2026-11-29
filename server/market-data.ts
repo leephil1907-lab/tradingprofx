@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { pool } from "./db.js";
+import { closeDemoPosition } from "./engine/trading.js";
 export const marketBus=new EventEmitter();
 const pairs:Record<string,string>={EURUSD:"EUR/USD",GBPUSD:"GBP/USD",USDJPY:"USD/JPY",XAUUSD:"XAU/USD",BTCUSD:"BTC/USD"};
 let timer:NodeJS.Timeout|undefined;
@@ -17,7 +18,7 @@ async function poll(){
    const sourceTime=data.datetime?new Date(data.datetime):new Date();
    const quote={symbol,bid:(price-spread/2).toString(),ask:(price+spread/2).toString(),last:price.toString(),changePercent:Number.isFinite(change)?change:null,provider:"twelvedata",sourceTime:sourceTime.toISOString(),receivedAt:new Date().toISOString()};
    await pool.query("INSERT INTO market_quotes(instrument,bid,ask,provider,source_time,received_at) VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(instrument) DO UPDATE SET bid=EXCLUDED.bid,ask=EXCLUDED.ask,provider=EXCLUDED.provider,source_time=EXCLUDED.source_time,received_at=now()",[symbol,quote.bid,quote.ask,quote.provider,sourceTime]);
-   globalLastUpdate=quote.receivedAt;marketBus.emit("quote",quote);
+   globalLastUpdate=quote.receivedAt;marketBus.emit("quote",quote);await triggerProtectiveOrders(symbol,Number(quote.bid),Number(quote.ask));
   }catch(error){console.error("Market quote error",symbol,error instanceof Error?error.message:error);}
  }
 }
@@ -36,4 +37,14 @@ export async function getCandles(symbol:string,interval:string,limit:number){
   r=await pool.query("SELECT extract(epoch from open_time)::double precision AS time,open::float8,high::float8,low::float8,close::float8,COALESCE(volume,0)::float8 AS volume FROM market_candles WHERE instrument=$1 AND timeframe=$2 ORDER BY open_time DESC LIMIT $3",[symbol,interval,limit]);
  }
  return r.rows.reverse();
+}
+
+async function triggerProtectiveOrders(symbol:string,bid:number,ask:number){
+ const r=await pool.query("SELECT p.id,p.account_id,a.user_id,p.side,p.stop_loss,p.take_profit FROM positions p JOIN trading_accounts a ON a.id=p.account_id WHERE p.instrument=$1 AND p.status='open' AND a.account_type='demo' AND (p.stop_loss IS NOT NULL OR p.take_profit IS NOT NULL)",[symbol]);
+ for(const p of r.rows){
+  const exit=p.side==="buy"?bid:ask;
+  const stop=p.stop_loss===null?null:Number(p.stop_loss),take=p.take_profit===null?null:Number(p.take_profit);
+  const hit=(p.side==="buy"?(stop!==null&&exit<=stop)||(take!==null&&exit>=take):(stop!==null&&exit>=stop)||(take!==null&&exit<=take));
+  if(hit){try{await closeDemoPosition(p.user_id,p.account_id,p.id);marketBus.emit("risk-event",{type:"protective-order-triggered",positionId:p.id,symbol});}catch(error){console.error("Protective order execution failed",p.id,error instanceof Error?error.message:error);}}
+ }
 }
