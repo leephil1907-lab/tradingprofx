@@ -42,6 +42,8 @@ services:
       # Payment provider webhook signing secret (demo provider uses the default).
       - key: PAYMENT_WEBHOOK_SECRET
         sync: false
+      - key: ENABLE_DEMO_PAYMENTS
+        value: "false"
       # Optional SMTP for real email delivery. Without these, every email is still
       # recorded in the admin Email outbox (status "logged").
       - key: SMTP_HOST
