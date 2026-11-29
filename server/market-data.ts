@@ -29,10 +29,16 @@ async function poll() {
     if (!Number.isFinite(price) || price <= 0) continue;
     const sourceTime = data.datetime ? new Date(data.datetime) : new Date();
     if (!Number.isFinite(sourceTime.getTime()) || Date.now()-sourceTime.getTime() > 5*60*1000) continue;
-    const bid = Number(data.bid), ask = Number(data.ask);
-    const executionReady = Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask >= bid;
-    const quote = {symbol,bid:executionReady?bid.toString():null,ask:executionReady?ask.toString():null,last:price.toString(),executionReady,changePercent:Number.isFinite(change)?change:null,provider:"twelvedata",sourceTime:sourceTime.toISOString(),receivedAt:new Date().toISOString()};
-    await pool.query("INSERT INTO market_quotes(instrument,mid,bid,ask,execution_ready,provider,source_time,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()) ON CONFLICT(instrument) DO UPDATE SET mid=EXCLUDED.mid,bid=EXCLUDED.bid,ask=EXCLUDED.ask,execution_ready=EXCLUDED.execution_ready,provider=EXCLUDED.provider,source_time=EXCLUDED.source_time,received_at=now()",[symbol,quote.last,quote.bid,quote.ask,executionReady,quote.provider,sourceTime]);
+    const providerBid = Number(data.bid), providerAsk = Number(data.ask);
+    const hasProviderSpread = Number.isFinite(providerBid) && Number.isFinite(providerAsk) && providerBid > 0 && providerAsk >= providerBid;
+    const paperBps = Number(process.env.PAPER_SPREAD_BPS ?? 1.5);
+    const modeled = !hasProviderSpread && Number.isFinite(paperBps) && paperBps > 0;
+    const executionReady = hasProviderSpread || modeled;
+    const bid = hasProviderSpread ? providerBid : modeled ? price * (1-paperBps/20000) : null;
+    const ask = hasProviderSpread ? providerAsk : modeled ? price * (1+paperBps/20000) : null;
+    const executionSource = hasProviderSpread ? "provider" : modeled ? "paper_modeled" : "none";
+    const quote = {symbol,bid:bid===null?null:bid.toString(),ask:ask===null?null:ask.toString(),last:price.toString(),executionReady,executionSource,changePercent:Number.isFinite(change)?change:null,provider:"twelvedata",sourceTime:sourceTime.toISOString(),receivedAt:new Date().toISOString()};
+    await pool.query("INSERT INTO market_quotes(instrument,mid,bid,ask,execution_ready,execution_source,provider,source_time,received_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()) ON CONFLICT(instrument) DO UPDATE SET mid=EXCLUDED.mid,bid=EXCLUDED.bid,ask=EXCLUDED.ask,execution_ready=EXCLUDED.execution_ready,execution_source=EXCLUDED.execution_source,provider=EXCLUDED.provider,source_time=EXCLUDED.source_time,received_at=now()",[symbol,quote.last,quote.bid,quote.ask,executionReady,executionSource,quote.provider,sourceTime]);
     globalLastUpdate = quote.receivedAt;
     marketBus.emit("quote",quote);
     if (executionReady) await triggerProtectiveOrders(symbol,bid,ask);
@@ -48,7 +54,7 @@ export function startMarketData() {
 }
 export function stopMarketData() { if(timer) clearInterval(timer); timer=undefined; }
 export async function getQuotes() {
- const r=await pool.query("SELECT q.instrument AS symbol,i.name,q.bid::text,q.ask::text,q.mid::text AS last,q.execution_ready,q.provider,q.source_time,q.received_at FROM market_quotes q JOIN instruments i ON i.symbol=q.instrument WHERE q.received_at>now()-interval '120 seconds' ORDER BY q.instrument");
+ const r=await pool.query("SELECT q.instrument AS symbol,i.name,q.bid::text,q.ask::text,q.mid::text AS last,q.execution_ready,q.execution_source,q.provider,q.source_time,q.received_at FROM market_quotes q JOIN instruments i ON i.symbol=q.instrument WHERE q.received_at>now()-interval '120 seconds' ORDER BY q.instrument");
  return r.rows;
 }
 export async function getCandles(symbol:string,interval:string,limit:number) {
